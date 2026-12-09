@@ -284,3 +284,20 @@ test('journal d’activité alimenté', async () => {
   assert.ok(log.json.data.some(l => l.action === 'labels.create'));
   assert.ok(log.json.data.some(l => l.action === 'security.login'));
 });
+
+test('données existantes : catégories, couleurs et tailles lues depuis les produits, sans duplication', async () => {
+  const s = fake.db.stores[0].id;
+  fake.db.products.push({ id: 'aaaaaaaa-0000-0000-0000-0000000000a1', store_id: s, slug: 'a', name: 'A', price: 1, category: 'Chaînes', categories: ['Chaînes', 'Nouveau'] },
+    { id: 'aaaaaaaa-0000-0000-0000-0000000000a2', store_id: s, slug: 'b', name: 'B', price: 1, categories: ['Chaînes'] });
+  fake.db.product_colors.push({ product_id: 'aaaaaaaa-0000-0000-0000-0000000000a1', name: 'Or', hex: '#D4AF37' }, { product_id: 'aaaaaaaa-0000-0000-0000-0000000000a2', name: 'Or', hex: '#d4af37' });
+  fake.db.product_variants.push({ product_id: 'aaaaaaaa-0000-0000-0000-0000000000a1', size: '50 cm', price: 10 }, { product_id: 'aaaaaaaa-0000-0000-0000-0000000000a2', size: '50 CM', price: 20 });
+  const cookie = await login();
+  const before = fake.db.products.length;
+  const r = await admin('GET', 'catalog-summary', { cookie });
+  assert.equal(r.status, 200, r.text);
+  const d = r.json.data;
+  assert.deepEqual(d.categories.map(c => [c.slug, c.products]), [['chaines', 2], ['nouveau', 1]]);
+  assert.equal(d.colors.length, 1); assert.equal(d.colors[0].products, 2);
+  assert.equal(d.sizes.length, 1); assert.equal(d.sizes[0].minPrice, 10); assert.equal(d.sizes[0].maxPrice, 20);
+  assert.equal(fake.db.products.length, before, 'aucune écriture');
+});

@@ -353,6 +353,28 @@ async function removeImage(productId, imageId) {
   return { ok: true };
 }
 
+// ---------------------------------------------------------------- données existantes du catalogue (lecture seule)
+async function catalogSummary() {
+  const s = await db.store();
+  const products = await db.rest(`products?select=id,name,category,categories,product_colors(name,hex),product_variants(size,price,stock)&store_id=eq.${s.id}&limit=5000`);
+  const cats = new Map(), colors = new Map(), sizes = new Map();
+  for (const p of products) {
+    const list = [...new Set([].concat(p.categories || [], p.category ? [p.category] : []).map(c => String(c).trim()).filter(Boolean))];
+    for (const c of list) { const k = slugify(c); const e = cats.get(k) || { name: c, slug: k, products: 0 }; e.products++; cats.set(k, e); }
+    for (const c of (p.product_colors || [])) { const k = `${String(c.name || '').toLowerCase()}|${String(c.hex || '').toLowerCase()}`; const e = colors.get(k) || { name: c.name, hex: c.hex, products: 0 }; e.products++; colors.set(k, e); }
+    for (const v of (p.product_variants || [])) { const k = String(v.size || '').trim().toLowerCase(); if (!k) continue; const e = sizes.get(k) || { size: v.size, products: 0, minPrice: null, maxPrice: null }; e.products++; const pr = Number(v.price) || 0; e.minPrice = e.minPrice == null ? pr : Math.min(e.minPrice, pr); e.maxPrice = e.maxPrice == null ? pr : Math.max(e.maxPrice, pr); sizes.set(k, e); }
+  }
+  const configured = await tryDb(() => db.rest(`mgr_categories?select=slug&store_id=eq.${s.id}`), []);
+  const done = new Set(configured.map(c => c.slug));
+  const by = (a, b) => b.products - a.products || String(a.name || a.size).localeCompare(String(b.name || b.size), 'fr');
+  return {
+    products: products.length,
+    categories: [...cats.values()].map(c => ({ ...c, configured: done.has(c.slug) })).sort(by),
+    colors: [...colors.values()].sort(by),
+    sizes: [...sizes.values()].sort(by)
+  };
+}
+
 // ---------------------------------------------------------------- orders
 async function listOrders(query) {
   const s = await db.store();
@@ -736,6 +758,7 @@ export default async function handler(req, res) {
     else if (a === 'overview') out = await overview(query);
     else if (a === 'details') out = await details();
     else if (a === 'activity') out = await activity(query);
+    else if (a === 'catalog-summary') out = await catalogSummary();
     else if (a === 'orders' && !b && m === 'GET') out = await listOrders(query);
     else if (a === 'orders' && b && c === 'invoice' && m === 'GET') {
       res.statusCode = 200;

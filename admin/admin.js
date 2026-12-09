@@ -396,9 +396,9 @@
       $$('[data-rm]', el).forEach(b => b.onclick = async () => { const r = rows.find(x => x.id === b.dataset.rm); if (!await confirmBox('Confirmer la suppression', `« ${r.name || r.code || r.value || r.title} » sera supprimé définitivement.`, { ok: 'Supprimer' })) return; try { await api(`${resource}/${r.id}`, { method: 'DELETE' }); rows = rows.filter(x => x.id !== r.id); draw(); toast('Supprimé.'); } catch (e) { fail(e); } });
       $$('[data-mv]', el).forEach(b => b.onclick = async () => { const i = Number(b.dataset.i), j = i + Number(b.dataset.mv); [rows[i], rows[j]] = [rows[j], rows[i]]; try { await Promise.all(rows.map((r, k) => r.sort_order !== k ? api(`${resource}/${r.id}`, { method: 'PATCH', body: { sort_order: k } }).then(() => { r.sort_order = k; }) : null)); draw(); } catch (e) { fail(e); } });
     };
-    const open = (r) => {
+    const open = (r, preset) => {
       const isNew = !r;
-      const d = drawer(isNew ? newLabel : 'Modifier', `<form id="cf">${form(r || {})}</form>`, `<button class="btn" data-x>Annuler</button><button class="btn btn-primary" id="saveC">Enregistrer</button>`);
+      const d = drawer(isNew ? newLabel : 'Modifier', `<form id="cf">${form(r || preset || {})}</form>`, `<button class="btn" data-x>Annuler</button><button class="btn btn-primary" id="saveC">Enregistrer</button>`);
       d.querySelector('[data-x]').onclick = closeDrawer;
       $$('.chips', d).forEach(c => c.onclick = e => { const ch = e.target.closest('.chip'); if (ch) ch.classList.toggle('on'); });
       afterSave?.mount?.(d, r);
@@ -455,10 +455,29 @@
     };
     $('#newType').onclick = () => typeForm(null);
     await draw();
+    const ex = document.createElement('div'); el.appendChild(ex); ex.innerHTML = loadingHtml(2);
+    try {
+      const sum = await api('catalog-summary');
+      ex.innerHTML = `<div class="section-title">Couleurs et tailles déjà utilisées par vos produits</div><div class="grid g-2">
+        <div class="card"><h2>Couleurs (${sum.colors.length})</h2>${sum.colors.length ? `<ul class="feed">${sum.colors.map(c => `<li><span style="width:16px;height:16px;border-radius:50%;background:${/^#[0-9a-f]{6}$/i.test(c.hex || '') ? c.hex : '#555'};border:1px solid var(--border-strong);flex:none"></span><span>${esc(c.name)} <span class="muted small">${esc(c.hex || '')}</span></span><time>${c.products} produit(s)</time></li>`).join('')}</ul>` : empty('Aucune couleur', '')}</div>
+        <div class="card"><h2>Tailles (${sum.sizes.length})</h2>${sum.sizes.length ? `<ul class="feed">${sum.sizes.map(v => `<li><span>${esc(v.size)}</span><span class="muted small">${v.minPrice === v.maxPrice ? money(v.minPrice) : money(v.minPrice) + ' – ' + money(v.maxPrice)}</span><time>${v.products} produit(s)</time></li>`).join('')}</ul>` : empty('Aucune taille', '')}</div></div>
+        <p class="muted small">Lu directement dans vos produits Supabase. Ces couleurs et tailles se modifient produit par produit (page Produits) ; les types ci-dessus servent aux nouvelles variantes personnalisées.</p>`;
+    } catch (e) { ex.innerHTML = errorBox(e); }
   };
 
   // ---------------------------------------------------------------- E. Catégories
-  VIEWS.categories = el => crudPage(el, {
+  VIEWS.categories = async el => {
+    const list = document.createElement('div'); const existing = document.createElement('div');
+    el.innerHTML = ''; el.append(list, existing);
+    const page = await crudPage(list, CATEGORY_PAGE);
+    existing.innerHTML = loadingHtml(2);
+    try {
+      const sum = await api('catalog-summary');
+      existing.innerHTML = `<div class="section-title">Catégories utilisées par vos ${sum.products} produits</div><div class="card">${sum.categories.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Catégorie</th><th class="num">Produits</th><th>Fiche</th><th></th></tr></thead><tbody>${sum.categories.map(c => `<tr><td>${esc(c.name)}<div class="small muted">${esc(c.slug)}</div></td><td class="num">${c.products}</td><td>${c.configured ? badge('ok', 'Configurée') : badge('open', 'Sans fiche')}</td><td class="num">${c.configured ? '' : `<button class="btn btn-sm" data-cfg="${esc(c.slug)}" data-name="${esc(c.name)}">Créer la fiche</button>`}</td></tr>`).join('')}</tbody></table></div><p class="muted small">Lu directement dans vos produits Supabase. Créer une fiche ajoute image, description et ordre d’affichage sans modifier les produits.</p>` : empty('Aucune catégorie', 'Vos produits n’ont pas encore de catégorie.')}</div>`;
+      $$('[data-cfg]', existing).forEach(b => b.onclick = () => page.open(null, { name: b.dataset.name, slug: b.dataset.cfg, is_active: true }));
+    } catch (e) { existing.innerHTML = errorBox(e); }
+  };
+  const CATEGORY_PAGE = ({
     resource: 'categories', title: 'Catégories', sub: 'Organisation du catalogue affichée sur le site', newLabel: 'Nouvelle catégorie', order: true,
     emptyText: 'Créez vos catégories : elles pourront être affectées aux produits et affichées sur le site.',
     columns: [
