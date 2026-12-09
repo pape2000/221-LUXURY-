@@ -764,6 +764,7 @@ export default async function handler(req, res) {
     if (a === 'auth' && b === 'login' && m === 'POST') return await login(req, res);
     if (a === 'auth' && b === 'logout' && m === 'POST') return await logout(req, res);
     if (a === 'auth' && b === 'status' && m === 'GET') {
+      if (!globalThis.__mgrHashLogged) { globalThis.__mgrHashLogged = true; console.info('[221 LUXURY] empreinte du code', JSON.stringify(auth.loginDiagnostic('', process.env.MANAGER_ACCESS_CODE_HASH))); }
       const s = await currentSession(req).catch(e => { if (e.code === 'AUTH_NOT_CONFIGURED') return null; throw e; });
       return send(res, 200, { ok: true, authenticated: Boolean(s), configured: Boolean(process.env.MANAGER_SESSION_SECRET && (process.env.MANAGER_ACCESS_CODE_HASH)), expiresAt: s ? s.exp * 1000 : null });
     }
