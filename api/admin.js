@@ -15,7 +15,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function tryDb(fn, fallback) {
   try { return await fn(); }
   catch (e) {
-    if (e instanceof HttpError && ['MIGRATION_PENDING', 'SUPABASE_NOT_CONFIGURED'].includes(e.code)) return fallback;
+    if (e instanceof HttpError && ['MIGRATION_PENDING', 'SUPABASE_NOT_CONFIGURED', 'SUPABASE_AUTH_FAILED'].includes(e.code)) return fallback;
     throw e;
   }
 }

@@ -9,14 +9,35 @@ const PUBLIC_KEY = 'sb_publishable_t3OcJB8q9BXNcMX2Wt0ngw_xvoms06r';
 const STORE_SLUG = '221-luxury';
 export const BUCKET = 'product-images';
 
+// Les e-mails ne contiennent jamais d'espace : on retire les espaces/retours à la ligne collés par erreur.
+// Pour le mot de passe, seul un retour à la ligne final (copier-coller) est retiré.
+const cleanEmail = v => String(v || '').trim().toLowerCase();
+const cleanPassword = v => String(v || '').replace(/[\r\n]+$/, '');
 const cfg = () => ({
   url: process.env.SUPABASE_URL || PUBLIC_URL,
   key: process.env.SUPABASE_PUBLISHABLE_KEY || PUBLIC_KEY,
-  email: process.env.MANAGER_SUPABASE_EMAIL || '',
-  password: process.env.MANAGER_SUPABASE_PASSWORD || ''
+  email: cleanEmail(process.env.MANAGER_SUPABASE_EMAIL),
+  password: cleanPassword(process.env.MANAGER_SUPABASE_PASSWORD)
 });
 
+// Diagnostic SANS valeur sensible : adresse masquée et indicateurs de forme uniquement.
+export function credentialDiagnostic() {
+  const rawE = String(process.env.MANAGER_SUPABASE_EMAIL || '');
+  const rawP = String(process.env.MANAGER_SUPABASE_PASSWORD || '');
+  const e = cleanEmail(rawE);
+  const [user = '', domain = ''] = e.split('@');
+  return {
+    email: e ? `${user.slice(0, 1)}***@${domain}` : '(absent)',
+    emailHadSpacesOrCaps: rawE !== e,
+    passwordPresent: rawP.length > 0,
+    passwordHadTrailingNewline: /[\r\n]$/.test(rawP),
+    passwordHasOuterSpaces: /^\s|\s$/.test(rawP.replace(/[\r\n]+$/, '')),
+    passwordLooksQuoted: /^(["']).*\1$/.test(rawP)
+  };
+}
+
 let cached = null; // { accessToken, refreshToken, expiresAt, userId }
+let failedUntil = 0; // évite de solliciter Supabase en boucle après un refus (limitation anti-force brute)
 let storeCache = null; // { id, name, slug, at }
 
 export function isConfigured() {
@@ -32,7 +53,13 @@ async function authRequest(body, grant) {
     body: JSON.stringify(body)
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new HttpError(503, 'SUPABASE_AUTH_FAILED', 'Connexion serveur à la base de données impossible.', { detail: data.error_description || data.msg || r.status });
+  if (!r.ok) {
+    if (grant === 'password') {
+      failedUntil = Date.now() + 60_000;
+      console.warn('[221 LUXURY] connexion Supabase refusée', JSON.stringify({ status: r.status, code: data.error_code || data.code, ...credentialDiagnostic() }));
+    }
+    throw new HttpError(503, 'SUPABASE_AUTH_FAILED', 'Connexion serveur à la base de données refusée : vérifiez MANAGER_SUPABASE_EMAIL et MANAGER_SUPABASE_PASSWORD.', { detail: data.error_code || data.error_description || data.msg || r.status });
+  }
   return {
     accessToken: data.access_token,
     refreshToken: data.refresh_token,
@@ -47,6 +74,7 @@ async function token() {
   if (cached?.refreshToken) {
     try { cached = await authRequest({ refresh_token: cached.refreshToken }, 'refresh_token'); return cached; } catch { cached = null; }
   }
+  if (Date.now() < failedUntil) throw new HttpError(503, 'SUPABASE_AUTH_FAILED', 'Connexion serveur à la base de données refusée : vérifiez MANAGER_SUPABASE_EMAIL et MANAGER_SUPABASE_PASSWORD.');
   const c = cfg();
   cached = await authRequest({ email: c.email, password: c.password }, 'password');
   return cached;
@@ -120,10 +148,10 @@ export async function health() {
     const s = await store();
     out.database = 'ok';
     out.store = { id: s.id, name: s.name, slug: s.slug };
-  } catch (e) { out.database = e.code || 'error'; return out; }
+  } catch (e) { out.database = e.code || 'error'; if (e.code === 'SUPABASE_AUTH_FAILED') out.credentials = credentialDiagnostic(); return out; }
   try { await rest(`mgr_settings?select=key&limit=1`); out.migration = 'installed'; }
   catch (e) { out.migration = e.code === 'MIGRATION_PENDING' ? 'pending' : (e.code || 'error'); }
   return out;
 }
 
-export function _resetForTests() { cached = null; storeCache = null; }
+export function _resetForTests() { cached = null; storeCache = null; failedUntil = 0; }

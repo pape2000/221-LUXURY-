@@ -301,3 +301,28 @@ test('données existantes : catégories, couleurs et tailles lues depuis les pro
   assert.equal(d.sizes.length, 1); assert.equal(d.sizes[0].minPrice, 10); assert.equal(d.sizes[0].maxPrice, 20);
   assert.equal(fake.db.products.length, before, 'aucune écriture');
 });
+
+test('identifiants Supabase refusés : le gestionnaire reste accessible, diagnostic masqué, pas de boucle', async () => {
+  setup();
+  let tokenCalls = 0;
+  const inner = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/auth/v1/token')) { tokenCalls++; return new Response(JSON.stringify({ error_code: 'invalid_credentials' }), { status: 400 }); }
+    return inner(url, init);
+  };
+  process.env.MANAGER_SUPABASE_EMAIL = ' Owner@Test.local\n';
+  process.env.MANAGER_SUPABASE_PASSWORD = 'secret-value\n';
+  const r = await admin('POST', 'auth/login', { body: { code: TEST_CODE } });
+  assert.equal(r.status, 200, 'connexion au gestionnaire possible malgré le refus Supabase');
+  const cookie = r.headers['set-cookie'].split(';')[0];
+  const h = await admin('GET', 'health', { cookie });
+  assert.equal(h.json.data.database, 'SUPABASE_AUTH_FAILED');
+  assert.equal(h.json.data.credentials.email, 'o***@test.local');
+  assert.equal(h.json.data.credentials.emailHadSpacesOrCaps, true);
+  assert.equal(h.json.data.credentials.passwordHadTrailingNewline, true);
+  assert.ok(!JSON.stringify(h.json).includes('secret-value'), 'mot de passe jamais exposé');
+  const before = tokenCalls;
+  await admin('GET', 'orders', { cookie }); await admin('GET', 'orders', { cookie });
+  assert.equal(tokenCalls, before, 'pas de nouvelle tentative pendant 60 s');
+  globalThis.fetch = inner;
+});

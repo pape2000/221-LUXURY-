@@ -51,7 +51,7 @@
     const msg = {
       MIGRATION_PENDING: ['Installation complémentaire en attente', "Cette section utilise les nouvelles tables du gestionnaire. Elles sont prêtes mais ne seront créées dans Supabase qu'après votre autorisation."],
       SUPABASE_NOT_CONFIGURED: ['Connexion à la base non autorisée', "Le serveur n'a pas encore d'accès à Supabase sur ce déploiement. Rien n'est simulé : les données réelles s'afficheront dès l'autorisation donnée."],
-      SUPABASE_AUTH_FAILED: ['Connexion à la base refusée', 'Les identifiants serveur Supabase sont invalides ou ont changé.'],
+      SUPABASE_AUTH_FAILED: ['Connexion à la base refusée', 'Supabase refuse MANAGER_SUPABASE_EMAIL / MANAGER_SUPABASE_PASSWORD (Vercel, Preview). Vérifiez ces deux valeurs puis redéployez.'],
       STORE_NOT_FOUND: ['Boutique introuvable', 'Le compte serveur ne possède pas la boutique 221-luxury.']
     }[err.code] || ['Données indisponibles', esc(err.message)];
     return `<div class="blocked">${icon('lock')}<div><h3>${msg[0]}</h3><p>${msg[1]}</p></div></div>`;
