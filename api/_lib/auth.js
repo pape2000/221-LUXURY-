@@ -34,9 +34,23 @@ export function hashAccessCode(code, saltB64) {
   return `scrypt$${N}$${r}$${p}$${salt.toString('base64')}$${hash.toString('base64')}`;
 }
 
+// Diagnostic sans secret : forme de l'empreinte configurée et du code reçu (jamais leurs valeurs).
+export function loginDiagnostic(code, stored) {
+  const parts = String(stored || '').split('$');
+  const norm = normalizeCode(code);
+  return {
+    hashParts: parts.length, hashAlgo: parts[0] || null, hashN: parts[1] || null,
+    hashSaltLen: parts[4] ? Buffer.from(parts[4], 'base64').length : 0,
+    hashLen: parts[5] ? Buffer.from(parts[5], 'base64').length : 0,
+    hashHasOuterSpaces: /^\s|\s$/.test(String(stored || '')),
+    codeRawLen: String(code || '').length, codeNormLen: norm.length,
+    codeAlphabetOk: /^[A-HJ-NP-Z2-9]*$/.test(norm)
+  };
+}
+
 export function verifyAccessCode(code, stored) {
   if (!stored || typeof stored !== 'string') return false;
-  const parts = stored.split('$');
+  const parts = stored.trim().split('$');
   if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
   const [, N, r, p, saltB64, hashB64] = parts;
   const expected = Buffer.from(hashB64, 'base64');

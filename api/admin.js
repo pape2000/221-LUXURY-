@@ -105,6 +105,7 @@ async function login(req, res) {
   const code = String(body.code || '');
   const ok = code.length >= 8 && code.length <= 64 && auth.verifyAccessCode(code, hash);
   if (!ok) {
+    console.warn('[221 LUXURY] code refusé', JSON.stringify(auth.loginDiagnostic(code, hash)));
     await recordAttempt(ipH, false, agent);
     await logActivity('security.login_failed', 'Tentative de connexion refusée (code incorrect).', { meta: agent });
     await sleep(400 + Math.floor(Math.random() * 300));
