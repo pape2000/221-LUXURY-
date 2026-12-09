@@ -1,7 +1,8 @@
 -- =====================================================================
 -- 221 LUXURY — Gestionnaire v2 — migration ADDITIVE (installation complémentaire)
 -- ---------------------------------------------------------------------
--- STATUT : PRÉPARÉE, NON APPLIQUÉE. Ne pas exécuter sans l'accord écrit du propriétaire.
+-- STATUT : APPLIQUÉE le 2026-12-09 sur le projet shvgcroqovnhltpzceid (migration « manager_v2_up »),
+--          après inspection en lecture seule et accord écrit du propriétaire.
 --
 -- Garanties :
 --   * Aucune table, colonne, fonction, politique ou donnée existante n'est modifiée ou supprimée.
@@ -340,8 +341,8 @@ begin
     if not exists (select 1 from pg_policies where schemaname='public' and tablename=t and policyname=t||'_owner_all') then
       execute format(
         'create policy %I on public.%I for all to authenticated
-           using (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = auth.uid()))
-           with check (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = auth.uid()))',
+           using (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())))
+           with check (exists (select 1 from public.stores s where s.id = store_id and s.owner_id = (select auth.uid())))',
         t||'_owner_all', t);
     end if;
   end loop;
