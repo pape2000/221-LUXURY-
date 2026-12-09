@@ -139,9 +139,10 @@
     $$('.nav a').forEach(a => { a.classList.toggle('active', a.dataset.page === page); a.toggleAttribute('aria-current', a.dataset.page === page); });
     // Conteneur propre à chaque navigation : une page encore en chargement ne peut plus écrire dans la suivante.
     const navId = state.navId = (state.navId || 0) + 1;
-    const el = document.createElement('div'); el.innerHTML = loadingHtml();
+    const el = document.createElement('div'); el.innerHTML = loadingHtml(); el.dataset.page = page;
     $('#page').replaceChildren(el);
     try { await VIEWS[page](el, sub); } catch (e) { if (e.status !== 401 && navId === state.navId) el.innerHTML = errorBox(e); }
+    el.dataset.ready = '1';
     $('#page').focus?.();
   }
   window.addEventListener('hashchange', navigate);
@@ -747,8 +748,42 @@
     box.innerHTML = `<div class="card"><h2>${esc(title)}</h2><form id="stf">${html(v)}<button class="btn btn-primary" style="margin-top:8px">Enregistrer</button></form>${note ? `<p class="muted small" style="margin-top:14px">${note}</p>` : ''}</div>`;
     $('#stf').onsubmit = async e => { e.preventDefault(); const b = formData(e.target); await busy(e.submitter || e.target.querySelector('button'), async () => { try { await api('settings/' + key, { method: 'PUT', body: b }); toast('Réglages enregistrés.'); } catch (er) { fail(er); } }); };
   }
+  async function supabaseCard(box) {
+    const c = await api('security/supabase');
+    const ok = c.database === 'ok';
+    const st = ok ? badge('ok', 'Connectée') : c.database === 'SUPABASE_AUTH_FAILED' ? badge('failed', 'Identifiants refusés') : c.database === 'not_configured' ? badge('off', 'Non configurée') : badge('failed', esc(c.database));
+    const d = c.credentials || {};
+    box.insertAdjacentHTML('beforeend', `<div class="card" style="margin-bottom:16px"><div class="card-head"><h2>Connexion à la base Supabase</h2><div class="right">${st}</div></div>
+      <dl class="dl"><dt>Compte serveur</dt><dd>${esc(d.email || '—')}</dd><dt>Mot de passe enregistré</dt><dd>${d.passwordPresent ? 'présent (jamais affiché)' : 'absent'}</dd>
+      <dt>Installation complémentaire</dt><dd>${c.migration === 'installed' ? badge('ok', 'Installée') : c.migration === 'unknown' ? '<span class="muted">Non vérifiable sans connexion</span>' : badge('pending', esc(c.migration))}</dd>
+      ${d.emailHadSpacesOrCaps || d.passwordHadTrailingNewline || d.passwordHasOuterSpaces || d.passwordLooksQuoted ? `<dt>Anomalies de saisie</dt><dd>${[d.emailHadSpacesOrCaps && 'e-mail avec espaces ou majuscules', d.passwordHadTrailingNewline && 'retour à la ligne final', d.passwordHasOuterSpaces && 'espaces autour du mot de passe', d.passwordLooksQuoted && 'mot de passe entre guillemets'].filter(Boolean).join(', ')}</dd>` : ''}</dl>
+      ${ok ? '' : `<div class="section-title">Tester un mot de passe</div><p class="muted small">Le mot de passe saisi est envoyé une seule fois à Supabase pour vérification. Il n’est ni enregistré, ni journalisé, ni réaffiché. 5 essais maximum par 15 minutes.</p>
+      <form id="sbt" autocomplete="off"><div class="row" style="grid-template-columns:1fr auto;align-items:end">${field('Mot de passe Supabase du compte ci-dessus', '<input type="password" name="password" required minlength="6" autocomplete="off">')}<button class="btn btn-primary" style="margin-bottom:14px">Tester</button></div></form><div id="sbtr"></div>
+      <p class="muted small">Si le test est accepté, enregistrez ce même mot de passe dans Vercel → 221-luxury → Settings → Environment Variables → <code>MANAGER_SUPABASE_PASSWORD</code> (Preview), puis redéployez. Le gestionnaire ne peut pas modifier lui-même une variable Vercel : cela exigerait de lui confier un jeton d’administration Vercel.</p>`}</div>`);
+    $('#sbt', box)?.addEventListener('submit', async e => {
+      e.preventDefault(); const f = e.target;
+      await busy(f.querySelector('button'), async () => {
+        try { const r = await api('security/supabase-test', { method: 'POST', body: { password: f.password.value } }); f.reset();
+          $('#sbtr', box).innerHTML = r.ok ? `<div class="blocked" style="border-color:rgba(111,174,127,.5);background:rgba(111,174,127,.06)">${icon('lock')}<div><h3>Mot de passe accepté par Supabase</h3><p>Enregistrez-le dans Vercel (MANAGER_SUPABASE_PASSWORD, Preview) puis redéployez.</p></div></div>` : `<div class="blocked">${icon('alert')}<div><h3>Mot de passe refusé</h3><p>Supabase répond « ${esc(r.reason)} ». Si vous l’avez oublié : Supabase → Authentication → Users → ce compte → Send password recovery.</p></div></div>`;
+        } catch (er) { f.reset(); fail(er); }
+      });
+    });
+  }
   const SETTINGS = {
     async security(box) {
+      box.innerHTML = '';
+      await supabaseCard(box);
+      const rest = document.createElement('div'); box.appendChild(rest);
+      try { await securityDetails(rest); } catch (e) { rest.innerHTML = errorBox(e); }
+    },
+    async integrations(box) {
+      box.innerHTML = '';
+      await supabaseCard(box);
+      box.insertAdjacentHTML('beforeend', `<div class="card"><h2>Autres services</h2><dl class="dl"><dt>Envoi des e-mails</dt><dd>EmailJS (site public)</dd><dt>Hébergement</dt><dd>Vercel</dd><dt>Stockage des images</dt><dd>Supabase Storage — product-images</dd></dl></div>`);
+    },
+    general: box => settingsForm(box, 'general', 'Préférences générales', v => field('Éléments par page dans les listes', num('items_per_page', v.items_per_page || 50, 'min="10" max="200"')))
+  };
+  async function securityDetails(box) {
       const [sessions, attempts, events, all] = await Promise.all([api('security/sessions'), api('security/attempts'), api('activity?security=1&limit=60'), api('settings')]);
       const active = sessions.filter(s => s.active);
       const failed = attempts.filter(a => !a.success);
@@ -768,7 +803,8 @@
       $('#revAll').onclick = async () => { if (!await confirmBox('Déconnecter toutes les sessions ?', 'Vous serez également déconnecté de cet appareil.', { ok: 'Tout déconnecter' })) return; try { await api('security/sessions', { method: 'POST', body: { all: true } }); state.authed = false; renderLogin('Toutes les sessions ont été fermées.'); } catch (e) { fail(e); } };
       $('#ttl').onsubmit = async e => { e.preventDefault(); try { await api('settings/security', { method: 'PUT', body: formData(e.target) }); toast('Durée enregistrée.'); } catch (er) { fail(er); } };
       $('#rot').onsubmit = async e => { e.preventDefault(); if (!await confirmBox('Renouveler le code d’accès ?', 'L’ancien code cessera immédiatement de fonctionner. Notez le nouveau code : il ne sera affiché qu’une seule fois.', { ok: 'Renouveler' })) return; await busy(e.submitter, async () => { try { const r = await api('security/rotate', { method: 'POST', body: formData(e.target) }); e.target.reset(); $('#newCode').innerHTML = `<div class="code-reveal">${esc(r.code)}</div><p class="muted small">Copiez ce code et conservez-le dans un endroit sûr (gestionnaire de mots de passe). Il ne sera plus jamais affiché.</p>`; } catch (er) { fail(er); } }); };
-    },
+  }
+  Object.assign(SETTINGS, {
     async notifications(box) {
       box.innerHTML = `<div class="card"><h2>Notifications des commandes</h2><dl class="dl"><dt>Envoi des e-mails</dt><dd>EmailJS (configuré dans le site public)</dd><dt>Adresse de réception</dt><dd>221luxury@gmail.com</dd><dt>Ordre de traitement</dt><dd>La commande est d’abord enregistrée en base, puis l’e-mail est envoyé. Le résultat de l’envoi est visible sur chaque commande.</dd></dl><p class="muted small" style="margin-top:14px">L’adresse de réception est définie dans le modèle EmailJS du site actuel. Elle n’est pas modifiable ici pour ne pas créer un réglage sans effet réel.</p></div>`;
     },
@@ -779,13 +815,7 @@
     orders: box => settingsForm(box, 'orders', 'Gestion des commandes', v => field('Un panier est considéré abandonné après (minutes)', num('abandoned_after_minutes', v.abandoned_after_minutes || 60, 'min="15" max="10080"'))),
     stock: box => settingsForm(box, 'stock', 'Réglages des stocks', v => field('Seuil global de stock faible', num('low_stock_threshold', v.low_stock_threshold ?? 3, 'min="0"'), 'Utilisé dans la page Détails pour signaler les produits à réapprovisionner.')),
     seo: box => settingsForm(box, 'seo', 'Référencement SEO', v => `${field('Titre de la page d’accueil', inp('site_title', v.site_title, 'maxlength="70"'), '70 caractères maximum.')}${field('Description', `<textarea name="meta_description" maxlength="170">${esc(v.meta_description || '')}</textarea>`, '170 caractères maximum.')}`, 'Le SEO de chaque produit se règle dans sa fiche (onglet SEO).'),
-    async integrations(box) {
-      const h = await api('health');
-      const st = ok => ok ? badge('ok', 'Connecté') : badge('off', 'Non connecté');
-      box.innerHTML = `<div class="card"><h2>Intégrations</h2><dl class="dl"><dt>Base de données (Supabase)</dt><dd>${st(h.database === 'ok')} <span class="muted small">${esc(h.database)}</span></dd><dt>Installation complémentaire</dt><dd>${h.migration === 'installed' ? badge('ok', 'Installée') : badge('pending', 'En attente')}</dd><dt>Envoi des e-mails</dt><dd>EmailJS (site public)</dd><dt>Hébergement</dt><dd>Vercel</dd><dt>Stockage des images</dt><dd>Supabase Storage — product-images</dd></dl></div>`;
-    },
-    general: box => settingsForm(box, 'general', 'Préférences générales', v => field('Éléments par page dans les listes', num('items_per_page', v.items_per_page || 50, 'min="10" max="200"')))
-  };
+  });
 
   // ---------------------------------------------------------------- K. Détails
   VIEWS.details = async (el) => {

@@ -16,6 +16,12 @@ process.env.MANAGER_SUPABASE_PASSWORD = 'test';
 
 const fake = createFakeSupabase();
 globalThis.fetch = fake.fetch;
+if (process.env.SIM_AUTH_FAIL) {
+  // Simulation du cas réel : Supabase refuse les identifiants du compte serveur.
+  globalThis.fetch = async (url, init) => String(url).includes('/auth/v1/token')
+    ? new Response(JSON.stringify({ error_code: 'invalid_credentials' }), { status: 400 })
+    : fake.fetch(url, init);
+}
 const S = fake.db.stores[0].id;
 const P = (id, slug, name, price, extra = {}) => ({ id, store_id: S, slug, name, price, published: true, categories: [], created_at: new Date().toISOString(), ...extra });
 fake.db.products.push(

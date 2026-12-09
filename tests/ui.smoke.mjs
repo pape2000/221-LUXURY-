@@ -35,6 +35,7 @@ try {
     }
     for (const [hash, text] of [['orders', '221-TEST0001'], ['products', 'Bague Signature'], ['variants', 'déjà utilisées'], ['categories', 'catégories utilisées par vos'], ['promos', 'code'], ['labels', 'Aperçu|étiquette'], ['sections', 'bibliothèque'], ['theme', 'Palette'], ['settings', 'Sessions actives'], ['details', 'Version du gestionnaire']]) {
       if (vp.name === 'téléphone') { await page.click('#menu'); await page.click(`.nav a[data-page=${hash}]`); } else await page.click(`.nav a[data-page=${hash}]`);
+      await page.waitForSelector(`#page > [data-page=${hash}][data-ready]`, { timeout: 10000 }).catch(() => {});
       await page.waitForFunction(t => t.split('|').some(x => document.querySelector('#page')?.textContent.toLowerCase().includes(x.toLowerCase())) && !document.querySelector('#page .skeleton'), text, { timeout: 8000 }).catch(() => {});
       const pageText = (await page.textContent('#page')).toLowerCase();
       const ok = text.split('|').some(x => pageText.includes(x.toLowerCase())) && !(await page.locator('#page .blocked').count());

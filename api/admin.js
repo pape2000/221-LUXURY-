@@ -602,6 +602,24 @@ async function rotateCode(req, current, body) {
   return { ok: true, code }; // affiché une seule fois, jamais stocké en clair
 }
 
+// ---------------------------------------------------------------- connexion Supabase (diagnostic)
+const supabaseTests = new Map(); // sessionId -> [timestamps]
+async function supabaseConnection() {
+  const h = await db.health();
+  return { database: h.database, migration: h.migration, store: h.store, credentials: db.credentialDiagnostic() };
+}
+async function supabaseTest(session, body) {
+  const now = Date.now();
+  const list = (supabaseTests.get(session.id) || []).filter(t => t > now - 15 * 60_000);
+  if (list.length >= 5) throw new HttpError(429, 'TOO_MANY_ATTEMPTS', 'Trop d’essais : réessayez dans 15 minutes (protection du compte Supabase).');
+  list.push(now); supabaseTests.set(session.id, list);
+  const candidate = String(body.password || '');
+  if (candidate.length < 6 || candidate.length > 200) throw new HttpError(400, 'VALIDATION', 'Mot de passe invalide.');
+  const r = await db.testOwnerPassword(candidate);
+  await logActivity('security.supabase_test', r.ok ? 'Test des identifiants Supabase : accepté.' : 'Test des identifiants Supabase : refusé.');
+  return { ok: r.ok, reason: r.ok ? null : r.reason };
+}
+
 // ---------------------------------------------------------------- overview & details
 function periodBuckets(period) {
   const now = new Date();
@@ -793,6 +811,8 @@ export default async function handler(req, res) {
     else if (a === 'security' && b === 'sessions' && m === 'POST') out = await revokeSessions(session, body);
     else if (a === 'security' && b === 'attempts' && m === 'GET') out = await listAttempts();
     else if (a === 'security' && b === 'rotate' && m === 'POST') out = await rotateCode(req, session, body);
+    else if (a === 'security' && b === 'supabase' && m === 'GET') out = await supabaseConnection();
+    else if (a === 'security' && b === 'supabase-test' && m === 'POST') out = await supabaseTest(session, body);
     else if (RESOURCES[a]) {
       if (!b && m === 'GET') out = await listResource(a, query);
       else if (!b && m === 'POST') out = await createResource(a, body);

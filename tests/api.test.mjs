@@ -326,3 +326,26 @@ test('identifiants Supabase refusés : le gestionnaire reste accessible, diagnos
   assert.equal(tokenCalls, before, 'pas de nouvelle tentative pendant 60 s');
   globalThis.fetch = inner;
 });
+
+test('test du mot de passe Supabase : jamais stocké ni renvoyé, limité à 5 essais', async () => {
+  setup();
+  const cookie = await login();
+  const inner = globalThis.fetch;
+  let lastBody = null;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/auth/v1/token')) { lastBody = init.body; const good = JSON.parse(init.body).password === 'bon-mot-de-passe'; return new Response(JSON.stringify(good ? { access_token: 't', expires_in: 3600, user: { id: 'u' } } : { error_code: 'invalid_credentials' }), { status: good ? 200 : 400 }); }
+    if (String(url).includes('/auth/v1/logout')) return new Response('{}');
+    return inner(url, init);
+  };
+  const bad = await admin('POST', 'security/supabase-test', { cookie, body: { password: 'mauvais-mdp' } });
+  assert.equal(bad.json.data.ok, false); assert.equal(bad.json.data.reason, 'invalid_credentials');
+  const good = await admin('POST', 'security/supabase-test', { cookie, body: { password: 'bon-mot-de-passe' } });
+  assert.equal(good.json.data.ok, true);
+  assert.ok(!JSON.stringify(good.json).includes('bon-mot-de-passe'));
+  assert.ok(!JSON.stringify(fake.db).includes('bon-mot-de-passe'), 'rien en base');
+  for (let i = 0; i < 3; i++) await admin('POST', 'security/supabase-test', { cookie, body: { password: 'xxxxxxx' } });
+  assert.equal((await admin('POST', 'security/supabase-test', { cookie, body: { password: 'xxxxxxx' } })).status, 429);
+  assert.equal((await admin('POST', 'security/supabase-test', { body: { password: 'xxxxxxx' } })).status, 401, 'session obligatoire');
+  globalThis.fetch = inner;
+  assert.ok(lastBody);
+});

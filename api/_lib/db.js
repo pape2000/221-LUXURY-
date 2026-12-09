@@ -20,6 +20,23 @@ const cfg = () => ({
   password: cleanPassword(process.env.MANAGER_SUPABASE_PASSWORD)
 });
 
+// Teste un mot de passe candidat pour le compte configuré, sans rien enregistrer ni journaliser.
+export async function testOwnerPassword(candidate) {
+  const c = cfg();
+  if (!c.email) return { ok: false, reason: 'EMAIL_MISSING' };
+  const r = await fetch(`${c.url}/auth/v1/token?grant_type=password`, {
+    method: 'POST', headers: { apikey: c.key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: c.email, password: cleanPassword(candidate) })
+  });
+  const data = await r.json().catch(() => ({}));
+  if (r.ok) {
+    // Session de test immédiatement fermée côté Supabase.
+    fetch(`${c.url}/auth/v1/logout`, { method: 'POST', headers: { apikey: c.key, Authorization: `Bearer ${data.access_token}` } }).catch(() => {});
+    return { ok: true };
+  }
+  return { ok: false, reason: data.error_code || String(r.status) };
+}
+
 // Diagnostic SANS valeur sensible : adresse masquée et indicateurs de forme uniquement.
 export function credentialDiagnostic() {
   const rawE = String(process.env.MANAGER_SUPABASE_EMAIL || '');
