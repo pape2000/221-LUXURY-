@@ -129,7 +129,7 @@
     $('.nav').onclick = () => document.body.classList.remove('nav-open');
   }
 
-  function header(title, sub, actions = '') { $('#title').textContent = title; $('#subtitle').textContent = sub || ''; $('#actions').innerHTML = actions; document.title = `${title} — 221 LUXURY`; }
+  function header(title, sub, actions = '') { if (!$('#title')) return; $('#title').textContent = title; $('#subtitle').textContent = sub || ''; $('#actions').innerHTML = actions; document.title = `${title} — 221 LUXURY`; }
 
   async function navigate() {
     if (!state.authed) return;
@@ -137,8 +137,11 @@
     state.charts.forEach(c => c.destroy()); state.charts = [];
     const { page, sub } = route();
     $$('.nav a').forEach(a => { a.classList.toggle('active', a.dataset.page === page); a.toggleAttribute('aria-current', a.dataset.page === page); });
-    const el = $('#page'); el.innerHTML = loadingHtml();
-    try { await VIEWS[page](el, sub); } catch (e) { if (e.status !== 401) el.innerHTML = errorBox(e); }
+    // Conteneur propre à chaque navigation : une page encore en chargement ne peut plus écrire dans la suivante.
+    const navId = state.navId = (state.navId || 0) + 1;
+    const el = document.createElement('div'); el.innerHTML = loadingHtml();
+    $('#page').replaceChildren(el);
+    try { await VIEWS[page](el, sub); } catch (e) { if (e.status !== 401 && navId === state.navId) el.innerHTML = errorBox(e); }
     $('#page').focus?.();
   }
   window.addEventListener('hashchange', navigate);

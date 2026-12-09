@@ -33,12 +33,12 @@ try {
       check('graphiques dessinés', await page.locator('canvas').count() === 2);
       await page.screenshot({ path: '/tmp/ui-overview.png', fullPage: true });
     }
-    for (const [hash, text] of [['orders', '221-TEST0001'], ['products', 'Bague Signature'], ['variants', 'déjà utilisées'], ['categories', 'utilisées par vos'], ['promos', 'code'], ['labels', 'Aperçu|étiquette'], ['sections', 'bibliothèque'], ['theme', 'Palette'], ['settings', 'Sessions actives'], ['details', 'Version du gestionnaire']]) {
+    for (const [hash, text] of [['orders', '221-TEST0001'], ['products', 'Bague Signature'], ['variants', 'déjà utilisées'], ['categories', 'catégories utilisées par vos'], ['promos', 'code'], ['labels', 'Aperçu|étiquette'], ['sections', 'bibliothèque'], ['theme', 'Palette'], ['settings', 'Sessions actives'], ['details', 'Version du gestionnaire']]) {
       if (vp.name === 'téléphone') { await page.click('#menu'); await page.click(`.nav a[data-page=${hash}]`); } else await page.click(`.nav a[data-page=${hash}]`);
       await page.waitForFunction(t => t.split('|').some(x => document.querySelector('#page')?.textContent.toLowerCase().includes(x.toLowerCase())) && !document.querySelector('#page .skeleton'), text, { timeout: 8000 }).catch(() => {});
       const pageText = (await page.textContent('#page')).toLowerCase();
       const ok = text.split('|').some(x => pageText.includes(x.toLowerCase())) && !(await page.locator('#page .blocked').count());
-      check(`[${vp.name}] page ${hash}`, ok && await page.locator(`.nav a[data-page=${hash}].active`).count() === 1);
+      check(`[${vp.name}] page ${hash}`, ok && await page.locator(`.nav a[data-page=${hash}].active`).count() === 1, ok ? '' : pageText.slice(0, 300));
       if (vp.name === 'ordinateur' && ['orders', 'sections', 'details'].includes(hash)) await page.screenshot({ path: `/tmp/ui-${hash}.png`, fullPage: true });
     }
     if (vp.name === 'ordinateur') {
