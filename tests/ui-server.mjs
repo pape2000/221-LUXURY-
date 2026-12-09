@@ -51,9 +51,10 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === '/site') {
     // Reproduit api/public.js : page publique + scripts injectés (dont le pont v2).
     const html = fs.readFileSync(path.join(ROOT, 'static-index.html'), 'utf8');
+    const prelude = '<script>var handleFirebaseRedirect=window.handleFirebaseRedirect=window.handleFirebaseRedirect||function(){};<\/script>';
     const inject = '<script src="/supabase-config.js"></script><script src="/221-luxury-v2-bridge.js" defer></script>';
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    return res.end(html.replace('</head>', inject + '</head>'));
+    return res.end(html.replace('<head>', '<head>' + prelude).replace('</head>', inject + '</head>'));
   }
   let file = u.pathname === '/gestionnaire-v2' || u.pathname === '/' ? '/admin/index.html' : u.pathname;
   file = path.join(ROOT, path.normalize(file));

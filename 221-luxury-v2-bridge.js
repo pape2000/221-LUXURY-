@@ -218,6 +218,70 @@
     };
   }
 
+  // 6 bis. Bouton « Confirmer la commande » : correction de la cause du blocage.
+  // Cause : le site copie chaque photo produit dans un canvas avant l'e-mail. Les photos venant
+  // désormais de Supabase Storage (autre domaine), le canvas est « contaminé » : toDataURL lève une
+  // erreur dans onload, la promesse ne se résout jamais et la commande reste bloquée sans message.
+  function absoluteHttp(src) { try { var u = new URL(src, location.href); return /^https?:$/.test(u.protocol) ? u.href : ''; } catch (e) { return ''; } }
+  function safeCompressProductImg(src, maxH) {
+    maxH = maxH || 90;
+    return new Promise(function (resolve) {
+      if (!src) { resolve(''); return; }
+      var done = false;
+      var fallback = absoluteHttp(src); // l'e-mail affiche alors la photo d'origine
+      var finish = function (v) { if (done) return; done = true; clearTimeout(timer); resolve(v); };
+      var timer = setTimeout(function () { finish(fallback); }, 4000);
+      try {
+        var img = new Image();
+        var u = new URL(src, location.href);
+        if (u.origin !== location.origin && /^https?:$/.test(u.protocol)) img.crossOrigin = 'anonymous';
+        img.onload = function () {
+          try {
+            var h = maxH, w = Math.max(1, Math.round(img.naturalWidth * (maxH / (img.naturalHeight || maxH))));
+            var c = document.createElement('canvas'); c.width = w; c.height = h;
+            c.getContext('2d').drawImage(img, 0, 0, w, h);
+            finish(c.toDataURL('image/jpeg', 0.4));
+          } catch (e) { finish(fallback); }
+        };
+        img.onerror = function () { finish(fallback); };
+        img.src = src;
+      } catch (e) { finish(fallback); }
+    });
+  }
+  function hardenCheckout() {
+    if (typeof window.submitOrder !== 'function' || window.submitOrder.__lux221) return false;
+    window.compressProductImg = safeCompressProductImg;
+    var originalSubmit = window.submitOrder;
+    var inFlight = false;
+    var guarded = function (e) {
+      if (e && e.preventDefault) e.preventDefault();
+      if (inFlight) return false; // double clic : un seul envoi
+      var btn = document.getElementById('submitOrderBtn');
+      var label = btn ? btn.textContent : '';
+      inFlight = true;
+      if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); btn.textContent = 'Envoi en cours…'; }
+      var run;
+      try { run = Promise.resolve(originalSubmit.call(this, e)); } catch (err) { run = Promise.reject(err); }
+      var slow = setTimeout(function () {
+        if (typeof window.showOrderError === 'function') window.showOrderError('L’envoi prend plus de temps que prévu, merci de patienter sans fermer la page…');
+      }, 25000);
+      run.catch(function (err) {
+        try { console.error('[221 LUXURY] commande non envoyée', err); } catch (x) {}
+        if (typeof window.showOrderError === 'function') window.showOrderError('La commande n’a pas pu être envoyée. Merci de réessayer, ou de nous écrire sur WhatsApp.');
+      }).then(function () {
+        clearTimeout(slow);
+        inFlight = false;
+        var b = document.getElementById('submitOrderBtn');
+        if (b && document.body.contains(b)) { b.disabled = false; b.removeAttribute('aria-busy'); b.textContent = label; }
+      });
+      return false;
+    };
+    guarded.__lux221 = true;
+    window.submitOrder = guarded;
+    return true;
+  }
+  if (!hardenCheckout()) { var hTries = 0; var hIv = setInterval(function () { if (hardenCheckout() || ++hTries > 40) clearInterval(hIv); }, 250); }
+
   // 7. Commandes : enregistrement en base AVANT l'envoi de l'e-mail
   function wrapEmail() {
     if (!window.emailjs || window.emailjs.__lux221Wrapped || typeof window.emailjs.send !== 'function') return false;
@@ -236,7 +300,9 @@
         clientTotal: (function () { try { return cartSubtotal() + DELIVERY_MODES[selectedDeliveryMode].price - promoDiscount; } catch (e) { return null; } })()
       };
       var args = arguments;
-      return post('order', payload, 9000).catch(function () { return { ok: false }; }).then(function (saved) {
+      // Enregistrement en base ; une seconde tentative avec la MÊME clé d'idempotence en cas de coupure réseau (aucun doublon possible).
+      var save = function () { return post('order', payload, 9000).catch(function () { return { ok: false, network: true }; }); };
+      return save().then(function (r) { return r && r.ok ? r : (r && r.network ? save() : r); }).then(function (saved) {
         window.__LUX221_LAST_ORDER__ = saved;
         return originalSend.apply(null, args).then(function (res) {
           if (saved && saved.ok) post('order-email', { idempotencyKey: key, status: 'sent' }, 4000).catch(function () {});

@@ -4830,21 +4830,32 @@ function nl2br(str){
 // Resizes to maxH=90px height (keeping aspect ratio), encodes as JPEG at 40% quality.
 // Produit : petite miniature uniquement pour l'e-mail. La photo client personnalisée n'est pas compressée ici.
 async function compressProductImg(src, maxH = 90){
+  // Les photos peuvent venir d'un autre domaine (Supabase Storage) : sans crossOrigin le canvas est
+  // « contaminé », toDataURL lève une erreur et la commande restait bloquée. On retombe toujours sur
+  // l'adresse d'origine de la photo, avec un délai maximal de 4 s.
   return new Promise(resolve => {
     if(!src){ resolve(''); return; }
-    const img = new Image();
-    img.onload = () => {
-      const ratio = maxH / img.naturalHeight;
-      const w = Math.round(img.naturalWidth * ratio);
-      const h = maxH;
-      const canvas = document.createElement('canvas');
-      canvas.width  = w;
-      canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      resolve(canvas.toDataURL('image/jpeg', 0.4));
-    };
-    img.onerror = () => resolve('');
-    img.src = src;
+    let fallback = '';
+    try{ const u = new URL(src, location.href); if(/^https?:$/.test(u.protocol)) fallback = u.href; }catch(e){}
+    let done = false;
+    const finish = v => { if(done) return; done = true; clearTimeout(timer); resolve(v); };
+    const timer = setTimeout(() => finish(fallback), 4000);
+    try{
+      const img = new Image();
+      const u = new URL(src, location.href);
+      if(u.origin !== location.origin && /^https?:$/.test(u.protocol)) img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try{
+          const h = maxH, w = Math.max(1, Math.round(img.naturalWidth * (maxH / (img.naturalHeight || maxH))));
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          finish(canvas.toDataURL('image/jpeg', 0.4));
+        }catch(e){ finish(fallback); }
+      };
+      img.onerror = () => finish(fallback);
+      img.src = src;
+    }catch(e){ finish(fallback); }
   });
 }
 
