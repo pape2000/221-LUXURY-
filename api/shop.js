@@ -3,7 +3,8 @@
 import crypto from 'node:crypto';
 import { HttpError, send, sendError, readJson, clientIp, routeOf, requireSameOrigin } from './_lib/http.js';
 import * as db from './_lib/db.js';
-import { priceLines, evaluatePromo, computeCommission, orderTotals, DEFAULT_DELIVERY_MODES, round } from './_lib/pricing.js';
+import { priceLines, evaluatePromo, computeCommission, orderTotals, round } from './_lib/pricing.js';
+import { resolveModes, activeModeMap } from './_lib/delivery.js';
 
 const q = db.q;
 const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
@@ -29,14 +30,12 @@ async function settings(storeId, key, fallback) {
   } catch (e) { if (e.code === 'MIGRATION_PENDING') return fallback; throw e; }
 }
 
+export async function deliveryModeList(storeId) {
+  const [stored, legacy] = await Promise.all([settings(storeId, 'shipping.modes', null), settings(storeId, 'shipping', null)]);
+  return resolveModes(stored, legacy);
+}
 async function deliveryModes(storeId) {
-  const s = await settings(storeId, 'shipping', null);
-  if (!s) return DEFAULT_DELIVERY_MODES;
-  const m = {};
-  for (const k of Object.keys(DEFAULT_DELIVERY_MODES)) {
-    m[k] = { label: s[`${k}_label`] || DEFAULT_DELIVERY_MODES[k].label, price: s[`${k}_price`] != null ? Number(s[`${k}_price`]) : DEFAULT_DELIVERY_MODES[k].price };
-  }
-  return m;
+  return activeModeMap(await deliveryModeList(storeId));
 }
 
 function sanitizeLines(lines) {
@@ -72,7 +71,8 @@ async function promoUsage(promo, customerKey) {
 // ------------------------------------------------------------ GET /api/shop/config
 async function config() {
   const s = await db.store();
-  const out = { theme: null, sections: [], labels: {}, categories: [], delivery: await deliveryModes(s.id), seo: null };
+  const modeList = await deliveryModeList(s.id);
+  const out = { theme: null, sections: [], labels: {}, categories: [], delivery: activeModeMap(modeList), deliveryModes: modeList.filter(m => m.active).map(({ key, label, description, price }) => ({ key, label, description, price })), seo: null };
   try {
     const [theme, sections, labels, links, cats, seo] = await Promise.all([
       db.rest(`mgr_theme?select=tokens&store_id=eq.${s.id}&scope=eq.public&limit=1`),
@@ -137,6 +137,11 @@ async function promo(req, body) {
 async function order(req, body) {
   throttle(req, 'order', 8, 60_000);
   const s = await db.store();
+  return createOrder(s, body, { isTest: body.test === true && process.env.VERCEL_ENV !== 'production' });
+}
+
+// Création d'une commande : prix, livraison et réduction toujours recalculés ici.
+export async function createOrder(s, body, { isTest = false, emailStatus } = {}) {
   const key = cleanText(body.idempotencyKey, 80);
   if (!/^[A-Za-z0-9_-]{8,80}$/.test(key)) throw new HttpError(400, 'VALIDATION', 'Identifiant de commande invalide.');
   const existing = await db.rest(`mgr_orders?select=id,order_number,total&store_id=eq.${s.id}&idempotency_key=eq.${q(key)}&limit=1`);
@@ -164,7 +169,6 @@ async function order(req, body) {
   const totals = orderTotals({ subtotal: priced.subtotal, shipping: mode.price, discount });
   const clientNumber = cleanText(body.orderNumber, 40);
   const orderNumber = /^221-\d{6,12}$/.test(clientNumber) ? clientNumber : `221-${Date.now().toString().slice(-8)}`;
-  const isTest = body.test === true && process.env.VERCEL_ENV !== 'production';
 
   let created;
   try {
@@ -173,7 +177,7 @@ async function order(req, body) {
         store_id: s.id, order_number: orderNumber, idempotency_key: key, customer_name: customer.name, customer_phone: customer.phone,
         customer_email: customer.email, delivery_address: customer.address, delivery_city: customer.city, delivery_mode: body.deliveryMode,
         delivery_label: mode.label, note: customer.note, subtotal: totals.subtotal, shipping_fee: totals.shipping, discount_amount: totals.discount,
-        total: totals.total, promo_code: promoRow?.code || null, is_test: isTest,
+        total: totals.total, promo_code: promoRow?.code || null, is_test: isTest, ...(emailStatus ? { email_status: emailStatus } : {}),
         price_check: { issues: priced.issues, promoRejected: promoNote, clientTotal: body.clientTotal != null ? round(body.clientTotal) : null }
       }
     });

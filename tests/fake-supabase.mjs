@@ -31,6 +31,8 @@ export function createFakeSupabase({ migrated = true, ownerId = '11111111-1111-1
       case 'neq': return String(val) !== String(parseVal(raw));
       case 'gte': return String(val) >= decodeURIComponent(raw);
       case 'lte': return String(val) <= decodeURIComponent(raw);
+      case 'lt': return String(val) < decodeURIComponent(raw);
+      case 'gt': return String(val) > decodeURIComponent(raw);
       case 'is': return raw === 'null' ? val == null : val === parseVal(raw);
       case 'like': { const re = new RegExp('^' + decodeURIComponent(raw).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$'); return re.test(String(val ?? '')); }
       case 'in': { const list = decodeURIComponent(raw).replace(/^\(|\)$/g, '').split(',').map(s => s.replace(/^"|"$/g, '')); return list.includes(String(val)); }

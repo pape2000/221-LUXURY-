@@ -25,10 +25,10 @@ function setup({ migrated = true, configured = true } = {}) {
   return fake;
 }
 
-async function call(handler, method, route, { body, cookie, ip = '10.0.0.1', origin } = {}) {
+async function call(handler, method, route, { body, cookie, ip = '10.0.0.1', origin, query } = {}) {
   const req = Readable.from(body !== undefined ? [Buffer.from(JSON.stringify(body))] : []);
   req.method = method;
-  req.url = `/api/x?route=${encodeURIComponent(route)}`;
+  req.url = `/api/x?route=${encodeURIComponent(route)}` + (query ? '&' + new URLSearchParams(query) : '');
   req.headers = { host: 'preview.test', 'x-forwarded-for': ip, 'user-agent': 'Mozilla/5.0 (iPhone) Safari/605', ...(cookie ? { cookie } : {}), ...(origin ? { origin } : {}) };
   const res = { statusCode: 200, headers: {}, body: '', setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, write(c) { this.body += c; }, end(c) { if (c) this.body += c; this.done = true; }, headersSent: false };
   await handler(req, res);
@@ -348,4 +348,85 @@ test('test du mot de passe Supabase : jamais stocké ni renvoyé, limité à 5 e
   assert.equal((await admin('POST', 'security/supabase-test', { body: { password: 'xxxxxxx' } })).status, 401, 'session obligatoire');
   globalThis.fetch = inner;
   assert.ok(lastBody);
+});
+
+// ------------------------------------------------------------------ nouvelle mission
+test('commande de test : créée isolée, confirmée, statut persistant et historique', async () => {
+  seedCatalog();
+  const cookie = await login();
+  const t = await admin('POST', 'orders/test', { cookie, body: {} });
+  assert.equal(t.status, 200, t.text);
+  const o = fake.db.mgr_orders[0];
+  assert.equal(o.is_test, true); assert.equal(o.email_status, 'skipped');
+  assert.equal(o.total, 45000 + 2000, 'prix serveur + premier mode actif');
+  const real = await admin('GET', 'orders', { cookie });
+  assert.equal(real.json.data.length, 0, 'masquée de la liste des vraies commandes');
+  const only = await admin('GET', 'orders', { cookie, query: { test: 'only' } });
+  assert.equal(only.json.data.length, 1, 'visible dans le filtre « Commandes de test »');
+  const up = await admin('PATCH', 'orders/' + o.id, { cookie, body: { status: 'confirmed' } });
+  assert.equal(up.status, 200, up.text); assert.equal(up.json.data.status, 'confirmed');
+  const again = await admin('GET', 'orders/' + o.id, { cookie });
+  assert.equal(again.json.data.status, 'confirmed', 'le statut relu depuis la base est confirmé (persistant)');
+  assert.ok(fake.db.mgr_order_events.some(e => e.order_id === o.id && e.to_status === 'confirmed'), 'historique');
+});
+
+test('commandes : filtre par période sur les vraies dates (début inclus, fin exclue)', async () => {
+  const cookie = await login();
+  const s = fake.db.stores[0].id;
+  const mk = (n, d) => ({ id: 'o' + n, store_id: s, order_number: 'N' + n, created_at: d, customer_name: 'C', total: 1, status: 'pending', is_test: false });
+  fake.db.mgr_orders = [mk(1, '2026-12-08T23:59:59.000Z'), mk(2, '2026-12-09T00:00:00.000Z'), mk(3, '2026-12-09T18:00:00.000Z'), mk(4, '2026-12-10T00:00:00.000Z')];
+  const r = await admin('GET', 'orders', { cookie, query: { from: '2026-12-09T00:00:00.000Z', to: '2026-12-10T00:00:00.000Z' } });
+  assert.deepEqual(r.json.data.map(o => o.id).sort(), ['o2', 'o3']);
+  const day = await admin('GET', 'orders', { cookie, query: { from: '2026-12-09', to: '2026-12-09' } });
+  assert.deepEqual(day.json.data.map(o => o.id).sort(), ['o2', 'o3'], 'date seule = journée entière');
+  const bad = await admin('GET', 'orders', { cookie, query: { from: '2026-12-10', to: '2026-12-01' } });
+  assert.equal(bad.status, 400);
+  const all = await admin('GET', 'orders', { cookie });
+  assert.equal(all.json.data.length, 4, 'sans période : toutes les commandes');
+});
+
+test('produit ajouté : visible par défaut, couleurs et tailles enregistrées', async () => {
+  seedCatalog();
+  const cookie = await login();
+  const r = await admin('POST', 'products', { cookie, body: { name: 'Bague test', price: 12000, variants: [{ size: '52', price: 12000, stock: 2 }], colors: [{ name: 'Argent', hex: '#c0c0c0' }] } });
+  assert.equal(r.status, 200, r.text);
+  const p = fake.db.products.find(x => x.name === 'Bague test');
+  assert.equal(p.published, true);
+  assert.equal(fake.db.product_variants.filter(v => v.product_id === p.id).length, 1);
+  assert.equal(fake.db.product_colors.filter(c => c.product_id === p.id)[0].name, 'Argent');
+});
+
+test('import : pas de doublon, existants ignorés sans accord, mis à jour avec accord', async () => {
+  seedCatalog();
+  const cookie = await login();
+  const items = [{ name: 'Chaîne', slug: 'chaine', price: 1 }, { name: 'Nouveau bracelet', price: 9000, variants: [{ size: 'M', price: 9000, stock: 1 }] }, { name: 'Nouveau bracelet', price: 9000 }, { name: '', price: 5 }];
+  const r = await admin('POST', 'products/import', { cookie, body: { items } });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.data.created, 1); assert.equal(r.json.data.skipped, 2); assert.equal(r.json.data.duplicates.length, 1); assert.equal(r.json.data.errors.length, 1);
+  assert.equal(fake.db.products.find(p => p.slug === 'chaine').price, 45000, 'produit existant non écrasé');
+  assert.equal(fake.db.products.filter(p => p.name === 'Nouveau bracelet').length, 1, 'aucun doublon');
+  const u = await admin('POST', 'products/import', { cookie, body: { items: [{ name: 'Chaîne', slug: 'chaine', price: 46000 }], updateExisting: true } });
+  assert.equal(u.json.data.updated, 1);
+  assert.equal(fake.db.products.find(p => p.slug === 'chaine').price, 46000);
+  assert.equal(fake.db.product_variants.filter(v => v.product_id === 'aaaaaaaa-0000-0000-0000-000000000001').length, 1, 'tailles existantes conservées');
+});
+
+test('livraison : modes du site par défaut, ajout/modification/désactivation, synchronisés et utilisés par la commande', async () => {
+  seedCatalog();
+  const cookie = await login();
+  const g = await admin('GET', 'delivery', { cookie });
+  assert.equal(g.json.data.saved, false); assert.equal(g.json.data.modes.length, 3);
+  const bad = await admin('PUT', 'delivery', { cookie, body: { modes: [{ label: 'X', price: -1 }] } });
+  assert.equal(bad.status, 400);
+  const modes = [...g.json.data.modes.map(m => m.key === 'banlieue' ? { ...m, active: false } : m), { label: 'Express test', description: 'Sous 3 h', price: 5000, zones: ['Dakar'], active: true }];
+  const p = await admin('PUT', 'delivery', { cookie, body: { modes } });
+  assert.equal(p.status, 200, p.text);
+  const cfg = await shop('GET', 'config');
+  const keys = cfg.json.data.deliveryModes.map(m => m.key);
+  assert.ok(keys.includes('express-test')); assert.ok(!keys.includes('banlieue'), 'mode désactivé non proposé');
+  const o = await shop('POST', 'order', { body: ORDER({ deliveryMode: 'express-test' }) });
+  assert.equal(o.json.data.total, 100000 + 5000, 'tarif recalculé côté serveur');
+  const d = await admin('PUT', 'delivery', { cookie, body: { modes: modes.filter(m => m.label !== 'Express test') } });
+  assert.equal(d.status, 200);
+  assert.ok(!(await shop('GET', 'config')).json.data.deliveryModes.some(m => m.key === 'express-test'), 'mode supprimé retiré du site');
 });

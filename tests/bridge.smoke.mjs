@@ -31,7 +31,9 @@ try {
   await api.put(`${BASE}/api/admin/theme/public`, { data: { tokens: { primary: '#aa3355' } } });
   const sec = await (await api.post(`${BASE}/api/admin/sections`, { data: { template: 'banner', title: 'Test', settings: { heading: 'Bannière de test v2' }, placement: 'home_after_hero', is_active: true } })).json();
   await api.post(`${BASE}/api/admin/sections/${sec.data.id}/publish`, { data: {} });
-  await api.put(`${BASE}/api/admin/settings/shipping`, { data: { dakar_price: 2500 } });
+  const dm = (await (await api.get(`${BASE}/api/admin/delivery`)).json()).data.modes;
+  const putD = await (await api.put(`${BASE}/api/admin/delivery`, { data: { modes: [...dm.map(m => m.key === 'dakar' ? { ...m, price: 2500 } : m.key === 'banlieue' ? { ...m, active: false } : m), { label: 'Express site (TEST)', description: 'Livraison en 3 h', price: 6000, zones: ['Dakar'], active: true }] } })).json();
+  check('modes de livraison enregistrés depuis le gestionnaire', putD.ok, putD.message);
   await page.goto(`${BASE}/site#/`, { waitUntil: 'domcontentloaded' }); await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => document.documentElement.dataset.lux221V2 === 'ready', null, { timeout: 30000 });
   check('section publiée affichée après la bannière principale', await page.locator('#lux221-v2-home_after_hero >> text=Bannière de test v2').count() === 1);
@@ -50,7 +52,11 @@ try {
   await page.evaluate(() => { const t = document.getElementById('checkoutToggle'); if (t) t.click(); const f = document.getElementById('checkoutForm'); if (f) f.style.display = 'block'; });
   await page.fill('#custName', 'Client Test'); await page.fill('#custPhone', '+221 77 000 00 00');
   await page.fill('#custAddress', 'Rue de test'); await page.fill('#custCity', 'Dakar');
-  await page.evaluate(() => { const r = document.querySelector('.delivery-card[data-mode=dakar] input'); r.checked = true; selectDeliveryMode(r); });
+  check('nouveau mode affiché au moment de la commande', await page.locator('#deliveryOptions .delivery-card[data-mode=express-site-test] >> text=Express site (TEST)').count() === 1);
+  check('mode désactivé non proposé', await page.locator('#deliveryOptions .delivery-card[data-mode=banlieue]').count() === 0);
+  check('ordre des modes respecté', (await page.$$eval('#deliveryOptions .delivery-card', els => els.map(e => e.dataset.mode))).join(',') === 'dakar,pickup,express-site-test');
+  await page.screenshot({ path: '/tmp/bridge-delivery.png' });
+  await page.evaluate(() => { const r = document.querySelector('.delivery-card[data-mode=express-site-test] input'); r.checked = true; selectDeliveryMode(r); });
   check('case de consentement ajoutée au formulaire', await page.locator('#lux2Consent').count() === 1);
   await page.click('#submitOrderBtn');
   await page.waitForFunction(() => window.__LUX221_LAST_ORDER__, null, { timeout: 20000 }).catch(() => {});
@@ -60,7 +66,7 @@ try {
   const orders = await (await api.get(`${BASE}/api/admin/orders`)).json();
   const o = orders.data.find(x => x.customer_name === 'Client Test');
   check('commande visible dans le gestionnaire', !!o);
-  check('montant recalculé par le serveur (2 × prix + 2 500)', o && Number(o.total) === first.price * 2 + 2500, o && `${o.total}`);
+  check('montant recalculé par le serveur avec le mode choisi (2 × prix + 6 000)', o && Number(o.total) === first.price * 2 + 6000, o && `${o.total}`);
   const stubCalls = await page.evaluate(() => window.__EMAIL_STUB_CALLS__ || 0);
   check('e-mail déclenché APRÈS l’enregistrement, via le bouchon (aucun envoi réel)', stubCalls === 1 && emailCalls === 0, `${stubCalls} appel(s) au bouchon, ${emailCalls} requête(s) réseau EmailJS`);
   check('statut e-mail suivi', o && ['sent', 'failed', 'queued'].includes(o.email_status), o && o.email_status);

@@ -168,19 +168,28 @@
   }
 
   // 5. Livraison et SEO
-  function applyDelivery(modes) {
+  var DELIVERY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1" y="7" width="14" height="10" rx="1"/><path d="M15 10h4l3 3v4h-7z"/><circle cx="6" cy="19" r="1.6"/><circle cx="18" cy="19" r="1.6"/></svg>';
+  var PICKUP_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 9l1.4-5h15.2L21 9"/><path d="M4 9v11h16V9"/><path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0"/><path d="M9.5 20v-6h5v6"/></svg>';
+  function applyDelivery() {
     try {
-      if (!modes || typeof DELIVERY_MODES !== 'object') return;
-      Object.keys(modes).forEach(function (k) {
-        if (!DELIVERY_MODES[k]) return;
-        DELIVERY_MODES[k].label = modes[k].label;
-        DELIVERY_MODES[k].price = Number(modes[k].price) || 0;
-        var card = document.querySelector('.delivery-card[data-mode="' + k + '"]');
-        if (card) {
-          var t = card.querySelector('.delivery-title'); if (t) t.textContent = modes[k].label;
-          var p = card.querySelector('.delivery-price'); if (p) p.textContent = modes[k].price ? money(modes[k].price).replace(/ /g, ' ') : 'Gratuit';
-        }
-      });
+      var list = config && config.deliveryModes;
+      if (!list || !list.length || typeof DELIVERY_MODES !== 'object') return;
+      list.forEach(function (m) { DELIVERY_MODES[m.key] = { label: m.label, price: Number(m.price) || 0 }; });
+      var box = document.getElementById('deliveryOptions');
+      if (!box) return;
+      var sig = JSON.stringify(list);
+      if (box.dataset.lux2 === sig) return;
+      box.dataset.lux2 = sig;
+      var current = (typeof selectedDeliveryMode !== 'undefined') ? selectedDeliveryMode : null;
+      box.innerHTML = list.map(function (m) {
+        var price = Number(m.price) ? money(m.price).replace(/\u202f/g, ' ') : 'Gratuit';
+        return '<label class="delivery-card' + (m.key === current ? ' is-active' : '') + '" data-mode="' + esc(m.key) + '">' +
+          '<input type="radio" name="deliveryMode" value="' + esc(m.key) + '" onchange="selectDeliveryMode(this)"' + (m.key === current ? ' checked' : '') + '>' +
+          '<span class="delivery-icon">' + (/retrait|boutique|pickup/i.test(m.key + ' ' + m.label) ? PICKUP_ICON : DELIVERY_ICON) + '</span>' +
+          '<span class="delivery-info"><span class="delivery-title">' + esc(m.label) + '</span>' + (m.description ? '<span class="delivery-desc">' + esc(m.description) + '</span>' : '') + '</span>' +
+          '<span class="delivery-price">' + esc(price) + '</span></label>';
+      }).join('');
+      if (current && !list.some(function (m) { return m.key === current; })) { try { selectedDeliveryMode = null; } catch (e) {} }
     } catch (e) {}
   }
   function applySeo(seo) {
@@ -279,7 +288,7 @@
       config = r.data;
       document.documentElement.dataset.lux221V2 = config.pending ? 'pending' : 'ready';
       applyTheme(config.theme);
-      applyDelivery(config.delivery);
+      applyDelivery();
       applySeo(config.seo);
       mountSections();
       decorateCards();
@@ -287,7 +296,7 @@
       new MutationObserver(function () {
         if (pending) return;
         pending = true;
-        requestAnimationFrame(function () { pending = false; decorateCards(); addConsent(); });
+        requestAnimationFrame(function () { pending = false; decorateCards(); addConsent(); applyDelivery(); });
       }).observe(document.body, { childList: true, subtree: true });
     }).catch(function () {});
   }

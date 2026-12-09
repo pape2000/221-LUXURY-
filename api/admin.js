@@ -5,7 +5,9 @@ import { HttpError, send, sendError, readJson, parseCookies, clientIp, describeA
 import * as auth from './_lib/auth.js';
 import * as db from './_lib/db.js';
 import { RESOURCES, THEME_KEYS, SETTINGS_SPEC, pick, coerce, slugify, sanitizeCustomHtml, sanitizeCustomCss } from './_lib/schema.js';
-import { ORDER_STATUSES, canTransition, commissionStatusAfter, DEFAULT_DELIVERY_MODES } from './_lib/pricing.js';
+import { ORDER_STATUSES, canTransition, commissionStatusAfter } from './_lib/pricing.js';
+import { createOrder, deliveryModeList } from './shop.js';
+import { validateModes } from './_lib/delivery.js';
 
 export const MANAGER_VERSION = '2.0.0';
 const q = db.q;
@@ -232,7 +234,7 @@ async function listProducts() {
   return rows.map(p => ({ ...decorateProduct(p), label_ids: links.filter(l => l.product_id === p.id).map(l => l.label_id), seo: seoMap.get(p.id) || null }));
 }
 
-async function saveProduct(id, body) {
+async function saveProduct(id, body, { quiet = false } = {}) {
   const s = await db.store();
   const data = pick(body, PRODUCT_FIELDS, { partial: Boolean(id) });
   if (!id && !data.slug) data.slug = slugify(data.name);
@@ -243,10 +245,11 @@ async function saveProduct(id, body) {
     if (!rows?.length) throw new HttpError(404, 'NOT_FOUND', 'Produit introuvable.');
     row = rows[0];
   } else {
-    if (data.published === undefined) data.published = false; // brouillon par défaut : aperçu avant publication
+    if (data.published === undefined) data.published = true; // visible sur le site par défaut (décochable)
     const rows = await db.rest('products', { method: 'POST', prefer: 'return=representation', body: { ...data, store_id: s.id } });
     row = rows[0];
   }
+  if (Array.isArray(body.colors)) await replaceColors(row.id, body.colors);
   if (Array.isArray(body.variants)) await replaceVariants(row.id, body.variants);
   if (Array.isArray(body.label_ids)) {
     await tryDb(async () => {
@@ -259,7 +262,7 @@ async function saveProduct(id, body) {
     const seo = pick(body.seo, { title: ['text', { max: 70 }], description: ['text', { max: 170 }] }, { partial: true });
     await tryDb(() => putSetting(`seo.product.${row.id}`, seo), null);
   }
-  await logActivity(id ? 'products.update' : 'products.create', `${id ? 'Modification' : 'Création'} du produit « ${row.name} ».`, { entity: 'products', entityId: row.id });
+  if (!quiet) await logActivity(id ? 'products.update' : 'products.create', `${id ? 'Modification' : 'Création'} du produit « ${row.name} ».`, { entity: 'products', entityId: row.id });
   const [full] = await db.rest(`products?select=${PRODUCT_SELECT}&id=eq.${row.id}`);
   return decorateProduct(full);
 }
@@ -282,6 +285,104 @@ async function replaceVariants(productId, variants) {
   }
   const remove = existing.filter(e => !keep.has(e.id)).map(e => e.id);
   if (remove.length) await db.rest(`product_variants?id=in.(${remove.join(',')})&product_id=eq.${productId}`, { method: 'DELETE' });
+}
+
+async function replaceColors(productId, colors) {
+  // Couleurs du produit (table existante product_colors) : mise à jour ligne par ligne.
+  const existing = await db.rest(`product_colors?select=id&product_id=eq.${productId}`);
+  const keep = new Set();
+  for (const [i, c] of colors.entries()) {
+    const data = pick(c, { name: ['text', { required: true, max: 60 }], hex: ['hex', { required: true }] });
+    data.sort_order = i;
+    if (c.id) {
+      coerce('color id', 'uuid', c.id);
+      keep.add(c.id);
+      await db.rest(`product_colors?id=eq.${c.id}&product_id=eq.${productId}`, { method: 'PATCH', body: data });
+    } else {
+      const [row] = await db.rest('product_colors', { method: 'POST', prefer: 'return=representation', body: { ...data, product_id: productId } });
+      keep.add(row.id);
+    }
+  }
+  const remove = existing.filter(e => !keep.has(e.id)).map(e => e.id);
+  if (remove.length) {
+    // Les tailles et photos liées à une couleur retirée sont conservées, simplement détachées de cette couleur.
+    const list = remove.join(',');
+    await db.rest(`product_variants?product_id=eq.${productId}&color_id=in.(${list})`, { method: 'PATCH', body: { color_id: null } });
+    await db.rest(`product_images?product_id=eq.${productId}&color_id=in.(${list})`, { method: 'PATCH', body: { color_id: null } });
+    await db.rest(`product_colors?id=in.(${list})&product_id=eq.${productId}`, { method: 'DELETE' });
+  }
+}
+
+// Importation : n'écrase jamais un produit existant sans accord explicite (updateExisting).
+async function importProducts(body) {
+  const s = await db.store();
+  const items = Array.isArray(body.items) ? body.items : [];
+  if (!items.length) throw new HttpError(400, 'VALIDATION', 'Aucun produit à importer.');
+  if (items.length > 300) throw new HttpError(400, 'VALIDATION', '300 produits maximum par importation.');
+  const existing = await db.rest(`products?select=id,slug,name&store_id=eq.${s.id}&limit=5000`);
+  const bySlug = new Map(existing.map(p => [p.slug, p]));
+  const byName = new Map(existing.map(p => [String(p.name).trim().toLowerCase(), p]));
+  const report = { created: 0, updated: 0, skipped: 0, duplicates: [], errors: [] };
+  const seen = new Set();
+  for (const [i, raw] of items.entries()) {
+    const line = i + 1;
+    try {
+      const slug = String(raw.slug || '').trim() || slugify(raw.name);
+      if (!slug) throw new HttpError(400, 'VALIDATION', 'nom obligatoire');
+      if (seen.has(slug)) { report.skipped++; report.duplicates.push({ line, name: raw.name }); continue; }
+      seen.add(slug);
+      const match = bySlug.get(slug) || byName.get(String(raw.name || '').trim().toLowerCase());
+      const payload = { name: raw.name, slug, description: raw.description, price: raw.price, old_price: raw.old_price, stock: raw.stock, category: raw.category, categories: raw.categories, published: raw.published !== false, variants: raw.variants, colors: raw.colors };
+      for (const k of Object.keys(payload)) if (payload[k] === undefined || payload[k] === '') delete payload[k];
+      if (match) {
+        if (!body.updateExisting) { report.skipped++; continue; }
+        // Mise à jour prudente : champs simples uniquement ; tailles, couleurs et photos existantes ne sont jamais supprimées.
+        delete payload.slug; delete payload.variants; delete payload.colors;
+        await saveProduct(match.id, payload, { quiet: true });
+        report.updated++;
+      } else {
+        await saveProduct(null, payload, { quiet: true });
+        report.created++;
+      }
+    } catch (e) {
+      report.errors.push({ line, name: raw?.name || '', message: e.message });
+    }
+  }
+  await logActivity('products.import', `Importation de produits : ${report.created} créé(s), ${report.updated} mis à jour, ${report.skipped} ignoré(s), ${report.errors.length} erreur(s).`, { entity: 'products' });
+  return report;
+}
+
+async function createTestOrder(body) {
+  const s = await db.store();
+  let slug = body.slug ? String(body.slug) : null;
+  if (!slug) {
+    const [p] = await db.rest(`products?select=slug&store_id=eq.${s.id}&published=eq.true&price=gt.0&order=created_at.asc&limit=1`);
+    if (!p) throw new HttpError(409, 'NO_PRODUCT', 'Aucun produit publié pour créer une commande de test.');
+    slug = p.slug;
+  }
+  const modes = await deliveryModeList(s.id);
+  const mode = modes.find(m => m.active);
+  const key = `test-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const created = await createOrder(s, {
+    idempotencyKey: key,
+    customer: { name: 'TEST — Commande de vérification', phone: '+221 00 000 00 00', address: 'Adresse de test', city: 'Dakar', note: 'Commande de test créée depuis le gestionnaire (aucun e-mail envoyé).' },
+    deliveryMode: mode.key, lines: [{ id: slug, qty: 1 }]
+  }, { isTest: true, emailStatus: 'skipped' });
+  await logActivity('orders.test', `Commande de test ${created.order_number} créée (aucun e-mail).`, { entity: 'orders', entityId: created.id });
+  return created;
+}
+
+async function getDelivery() {
+  const s = await db.store();
+  const stored = await getSetting('shipping.modes', null);
+  return { modes: await deliveryModeList(s.id), saved: Boolean(stored) };
+}
+
+async function putDelivery(body) {
+  const modes = validateModes(body.modes);
+  await putSetting('shipping.modes', { modes, updated_at: new Date().toISOString() });
+  await logActivity('delivery.update', `Modes de livraison enregistrés (${modes.filter(m => m.active).length} actif(s) sur ${modes.length}).`, { entity: 'delivery' });
+  return { modes };
 }
 
 async function deleteProduct(id) {
@@ -382,12 +483,17 @@ async function listOrders(query) {
   let f = `store_id=eq.${s.id}`;
   const status = query.get('status');
   if (status && ORDER_STATUSES.includes(status)) f += `&status=eq.${status}`;
-  if (query.get('from')) f += `&created_at=gte.${q(new Date(query.get('from')).toISOString())}`;
-  if (query.get('to')) { const d = new Date(query.get('to')); d.setUTCHours(23, 59, 59, 999); f += `&created_at=lte.${q(d.toISOString())}`; }
-  if (query.get('test') !== '1') f += '&is_test=eq.false';
+  // Période : « from » inclus, « to » exclu. Une date seule (AAAA-MM-JJ) couvre la journée entière (heure de Dakar = UTC).
+  const dateOnly = v => /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const from = query.get('from'), to = query.get('to');
+  if (from) { const d = new Date(dateOnly(from) ? `${from}T00:00:00Z` : from); if (Number.isNaN(d.getTime())) throw new HttpError(400, 'VALIDATION', 'Date de début invalide.'); f += `&created_at=gte.${q(d.toISOString())}`; }
+  if (to) { const d = new Date(dateOnly(to) ? `${to}T00:00:00Z` : to); if (Number.isNaN(d.getTime())) throw new HttpError(400, 'VALIDATION', 'Date de fin invalide.'); if (dateOnly(to)) d.setUTCDate(d.getUTCDate() + 1); f += `&created_at=lt.${q(d.toISOString())}`; }
+  if (from && to && new Date(from) > new Date(to)) throw new HttpError(400, 'VALIDATION', 'La date de début doit précéder la date de fin.');
+  const test = query.get('test');
+  if (test === 'only') f += '&is_test=eq.true'; else if (test !== '1') f += '&is_test=eq.false';
   const term = (query.get('q') || '').replace(/[%,()*]/g, ' ').trim();
   if (term) f += `&or=(order_number.ilike.*${q(term)}*,customer_name.ilike.*${q(term)}*,customer_phone.ilike.*${q(term)}*,customer_email.ilike.*${q(term)}*)`;
-  return db.rest(`mgr_orders?select=id,order_number,created_at,customer_name,customer_phone,delivery_city,total,status,payment_status,email_status,promo_code&${f}&order=created_at.desc&limit=500`);
+  return db.rest(`mgr_orders?select=id,order_number,created_at,customer_name,customer_phone,delivery_city,total,status,payment_status,email_status,promo_code,is_test&${f}&order=created_at.desc&limit=500`);
 }
 
 async function getOrder(id) {
@@ -544,7 +650,6 @@ async function getSettings() {
   const s = await db.store();
   const rows = await db.rest(`mgr_settings?select=key,value,updated_at&store_id=eq.${s.id}&key=in.(${Object.keys(SETTINGS_SPEC).join(',')})`);
   const out = Object.fromEntries(rows.map(r => [r.key, r.value]));
-  if (!out.shipping) out.shipping = { dakar_label: DEFAULT_DELIVERY_MODES.dakar.label, dakar_price: 2000, banlieue_label: DEFAULT_DELIVERY_MODES.banlieue.label, banlieue_price: 3000, pickup_label: DEFAULT_DELIVERY_MODES.pickup.label, pickup_price: 0 };
   return out;
 }
 
@@ -771,7 +876,7 @@ export default async function handler(req, res) {
 
     const session = await requireSession(req);
     if (m !== 'GET') requireSameOrigin(req);
-    const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(m) ? await readJson(req, a === 'products' && c === 'images' ? 5_000_000 : 1_000_000) : {};
+    const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(m) ? await readJson(req, a === 'products' && (c === 'images' || b === 'import') ? 5_000_000 : 1_000_000) : {};
     let out;
 
     if (a === 'health') out = await db.health();
@@ -779,6 +884,7 @@ export default async function handler(req, res) {
     else if (a === 'details') out = await details();
     else if (a === 'activity') out = await activity(query);
     else if (a === 'catalog-summary') out = await catalogSummary();
+    else if (a === 'orders' && b === 'test' && m === 'POST') out = await createTestOrder(body);
     else if (a === 'orders' && !b && m === 'GET') out = await listOrders(query);
     else if (a === 'orders' && b && c === 'invoice' && m === 'GET') {
       res.statusCode = 200;
@@ -792,6 +898,7 @@ export default async function handler(req, res) {
     else if (a === 'carts' && !b && m === 'GET') out = await listCarts();
     else if (a === 'carts' && b && m === 'PATCH') out = await updateCart(b, body);
     else if (a === 'products' && !b && m === 'GET') out = await listProducts();
+    else if (a === 'products' && b === 'import' && m === 'POST') out = await importProducts(body);
     else if (a === 'products' && !b && m === 'POST') out = await saveProduct(null, body);
     else if (a === 'products' && b && !c && m === 'PATCH') out = await saveProduct(b, body);
     else if (a === 'products' && b && !c && m === 'DELETE') out = await deleteProduct(b);
@@ -805,6 +912,8 @@ export default async function handler(req, res) {
     else if (a === 'sections' && b === 'reorder' && m === 'POST') out = await reorderSections(body);
     else if (a === 'sections' && b && c === 'publish' && m === 'POST') out = await publishSection(b, body.publish !== false);
     else if (a === 'sections' && b && c === 'versions' && m === 'GET') out = await sectionVersions(b);
+    else if (a === 'delivery' && m === 'GET') out = await getDelivery();
+    else if (a === 'delivery' && m === 'PUT') out = await putDelivery(body);
     else if (a === 'theme' && !b && m === 'GET') out = await getTheme();
     else if (a === 'theme' && b && m === 'PUT') out = await putTheme(b, body);
     else if (a === 'settings' && !b && m === 'GET') out = await getSettings();

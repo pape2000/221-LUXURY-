@@ -33,7 +33,9 @@
     lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>', alert: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
     print: '<path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
     phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
-    box: '<path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/>', refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0 0 20.5 15"/>'
+    box: '<path d="M21 8v13H3V8M1 3h22v5H1zM10 12h4"/>',
+    delivery: '<rect x="1" y="7" width="14" height="10" rx="1"/><path d="M15 10h4l3 3v4h-7z"/><circle cx="6" cy="19" r="1.6"/><circle cx="18" cy="19" r="1.6"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>', upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/>', refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.5 9a9 9 0 0 1 14.8-3.4L23 10M1 14l4.7 4.4A9 9 0 0 0 20.5 15"/>'
   };
   const icon = (n, cls = 'i') => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${P[n] || ''}</svg>`;
 
@@ -109,7 +111,7 @@
   // ---------------------------------------------------------------- state & routing
   const state = { authed: false, charts: [], cache: {} };
   const PAGES = [
-    ['overview', 'Vue d’ensemble', 'overview'], ['orders', 'Commandes', 'orders'], ['products', 'Produits', 'products'], ['variants', 'Variantes', 'variants'],
+    ['overview', 'Vue d’ensemble', 'overview'], ['orders', 'Commandes', 'orders'], ['products', 'Produits', 'products'], ['delivery', 'Livraison', 'delivery'], ['variants', 'Variantes', 'variants'],
     ['categories', 'Catégories', 'categories'], ['promos', 'Codes promo', 'promos'], ['labels', 'Étiquettes', 'labels'], ['sections', 'Sections', 'sections'],
     ['theme', 'Couleurs et personnalisation', 'theme'], ['settings', 'Paramètres', 'settings'], ['details', 'Détails', 'details']
   ];
@@ -119,7 +121,7 @@
     root.innerHTML = `<div class="app">
       <aside class="sidebar" aria-label="Navigation principale">
         <div class="brand">221 LUXURY<small>Gestionnaire</small></div>
-        <nav class="nav">${PAGES.map(([k, l, ic], i) => `<a href="#/${k}" data-page="${k}">${icon(ic)}<span>${esc(l)}</span><span class="num">${String(i + 1).padStart(2, '0')}</span></a>`).join('')}</nav>
+        <nav class="nav">${PAGES.map(([k, l, ic]) => `<a href="#/${k}" data-page="${k}">${icon(ic)}<span>${esc(l)}</span></a>`).join('')}</nav>
         <div class="sidebar-foot"><a class="btn btn-ghost" href="/" target="_blank" rel="noopener">${icon('eye')}<span>Voir le site</span></a><button class="btn btn-ghost" id="logout">${icon('logout')}<span>Déconnexion</span></button><div class="meta">Version 2.0.0</div></div>
       </aside>
       <div class="main"><header class="topbar"><button class="icon-btn menu-toggle" id="menu" aria-label="Menu">${icon('menu')}</button><div><h1 id="title"></h1><div class="sub" id="subtitle"></div></div><div class="actions" id="actions"></div></header><main class="content" id="page"></main></div>
@@ -130,6 +132,15 @@
   }
 
   function header(title, sub, actions = '') { if (!$('#title')) return; $('#title').textContent = title; $('#subtitle').textContent = sub || ''; $('#actions').innerHTML = actions; document.title = `${title} — 221 LUXURY`; }
+
+  // Chaque cellule reçoit le nom de sa colonne (affiché en mode carte sur téléphone).
+  function labelTables(root = document) {
+    $$('table.t', root).forEach(t => {
+      const heads = $$('thead th', t).map(th => th.textContent.trim());
+      $$('tbody tr', t).forEach(tr => [...tr.children].forEach((td, i) => { if (!td.hasAttribute('data-label')) td.setAttribute('data-label', heads[i] || ''); }));
+    });
+  }
+  new MutationObserver(() => labelTables()).observe(document.documentElement, { childList: true, subtree: true });
 
   async function navigate() {
     if (!state.authed) return;
@@ -234,28 +245,77 @@
   }
 
   // ---------------------------------------------------------------- B. Commandes
+  const PERIODS = [['', 'Toutes les dates'], ['today', 'Aujourd’hui'], ['yesterday', 'Hier'], ['week', 'Cette semaine'], ['lastweek', 'La semaine dernière'], ['month', 'Ce mois-ci'], ['lastmonth', 'Le mois dernier'], ['year', 'Cette année'], ['lastyear', 'L’année dernière'], ['custom', 'Période personnalisée']];
+  // Bornes [début, fin[ en UTC (heure de Dakar = UTC, sans changement d’heure).
+  function periodRange(p, custom = {}, now = new Date()) {
+    const D = (y, m, d) => new Date(Date.UTC(y, m, d));
+    const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+    const monday = d - ((now.getUTCDay() + 6) % 7);
+    switch (p) {
+      case 'today': return [D(y, m, d), D(y, m, d + 1)];
+      case 'yesterday': return [D(y, m, d - 1), D(y, m, d)];
+      case 'week': return [D(y, m, monday), D(y, m, monday + 7)];
+      case 'lastweek': return [D(y, m, monday - 7), D(y, m, monday)];
+      case 'month': return [D(y, m, 1), D(y, m + 1, 1)];
+      case 'lastmonth': return [D(y, m - 1, 1), D(y, m, 1)];
+      case 'year': return [D(y, 0, 1), D(y + 1, 0, 1)];
+      case 'lastyear': return [D(y - 1, 0, 1), D(y, 0, 1)];
+      case 'custom': {
+        if (!custom.from || !custom.to) return null;
+        const a = new Date(custom.from + 'T00:00:00Z'), b = new Date(custom.to + 'T00:00:00Z');
+        b.setUTCDate(b.getUTCDate() + 1);
+        return [a, b];
+      }
+      default: return null;
+    }
+  }
+  window.__lux221PeriodRange = periodRange; // exposé pour les tests automatiques
+
   VIEWS.orders = async (el, sub) => {
     const tab = sub === 'carts' ? 'carts' : 'list';
-    header('Commandes', tab === 'carts' ? 'Paniers abandonnés et récupération' : 'Toutes les commandes du site public');
+    header('Commandes', tab === 'carts' ? 'Paniers abandonnés et récupération' : 'Toutes les commandes du site public',
+      tab === 'carts' ? '' : `<button class="btn btn-sm" id="testOrder">${icon('plus')}<span>Commande de test</span></button>`);
     el.innerHTML = `<div class="tabs"><button class="${tab === 'list' ? 'on' : ''}" onclick="location.hash='#/orders'">Commandes</button><button class="${tab === 'carts' ? 'on' : ''}" onclick="location.hash='#/orders/carts'">Paniers abandonnés</button></div><div id="ordersBody"></div>`;
-    const body = $('#ordersBody');
+    const body = $('#ordersBody', el);
     if (tab === 'carts') return renderCarts(body);
-    const f = state.orderFilters || (state.orderFilters = { q: '', status: '', from: '', to: '' });
-    body.innerHTML = `<form class="toolbar" id="of"><div class="search">${icon('search')}<input type="search" name="q" placeholder="N°, client, téléphone, e-mail" value="${esc(f.q)}"></div>
+    const f = state.orderFilters || (state.orderFilters = { q: '', status: '', period: '', from: '', to: '', test: '' });
+    body.innerHTML = `<form class="toolbar orders-filters" id="of">
+      <div class="search">${icon('search')}<input type="search" name="q" placeholder="N°, client, téléphone" value="${esc(f.q)}"></div>
       ${sel('status', f.status, [['', 'Tous les statuts'], ...Object.entries(STATUS)])}
-      <input type="date" name="from" value="${esc(f.from)}" aria-label="Du" style="max-width:160px"><input type="date" name="to" value="${esc(f.to)}" aria-label="Au" style="max-width:160px">
-      <button class="btn">Filtrer</button></form><div id="ol">${loadingHtml()}</div>`;
-    $('#of').onsubmit = e => { e.preventDefault(); Object.assign(f, formData(e.target)); loadOrders(); };
-    let timer; $('#of [name=q]').oninput = e => { clearTimeout(timer); timer = setTimeout(() => { f.q = e.target.value; loadOrders(); }, 350); };
+      ${sel('period', f.period, PERIODS)}
+      <span class="custom-dates" ${f.period === 'custom' ? '' : 'hidden'}><label class="sr-only" for="ofFrom">Date de début</label><input type="date" id="ofFrom" name="from" value="${esc(f.from)}" title="Date de début"><span class="muted small">au</span><label class="sr-only" for="ofTo">Date de fin</label><input type="date" id="ofTo" name="to" value="${esc(f.to)}" title="Date de fin"></span>
+      ${sel('test', f.test, [['', 'Commandes réelles'], ['only', 'Commandes de test'], ['1', 'Toutes']])}
+      <button class="btn btn-primary">Filtrer</button><button type="button" class="btn btn-ghost" id="ofReset">Toutes les commandes</button></form>
+      <div id="periodInfo" class="muted small" style="margin:-6px 0 12px"></div><div id="ol">${loadingHtml()}</div>`;
+    const form = $('#of', body);
+    form.period.onchange = () => { $('.custom-dates', form).hidden = form.period.value !== 'custom'; if (form.period.value !== 'custom') { Object.assign(f, formData(form)); loadOrders(); } };
+    form.status.onchange = form.test.onchange = () => { Object.assign(f, formData(form)); loadOrders(); };
+    form.onsubmit = e => { e.preventDefault(); Object.assign(f, formData(form)); loadOrders(); };
+    $('#ofReset', body).onclick = () => { Object.assign(f, { q: '', status: '', period: '', from: '', to: '', test: f.test }); navigate(); };
+    let timer; form.q.oninput = e => { clearTimeout(timer); timer = setTimeout(() => { f.q = e.target.value; loadOrders(); }, 350); };
+    $('#testOrder')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      if (!await confirmBox('Créer une commande de test ?', 'Une commande marquée TEST est créée avec un produit publié, les prix réels et le premier mode de livraison actif. Aucun e-mail n’est envoyé, aucune commande réelle n’est touchée. Elle n’apparaît que dans le filtre « Commandes de test ».', { danger: false, ok: 'Créer la commande de test' })) return;
+      await busy(btn, async () => { try { const o = await api('orders/test', { method: 'POST', body: {} }); toast(`Commande de test ${o.order_number} créée.`); f.test = 'only'; f.period = ''; navigate(); setTimeout(() => openOrder(o.id, () => navigate()), 400); } catch (er) { fail(er); } });
+    });
     async function loadOrders() {
-      const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+      const params = new URLSearchParams();
+      if (f.q) params.set('q', f.q);
+      if (f.status) params.set('status', f.status);
+      if (f.test) params.set('test', f.test);
+      const r = periodRange(f.period, f);
+      if (f.period === 'custom' && !r) { $('#periodInfo', body).textContent = 'Choisissez une date de début et une date de fin, puis cliquez sur Filtrer.'; return; }
+      if (r) { if (r[0] >= r[1]) { $('#periodInfo', body).textContent = 'La date de début doit précéder la date de fin.'; return; } params.set('from', r[0].toISOString()); params.set('to', r[1].toISOString()); }
+      const last = new Date(r ? r[1] - 1 : 0);
+      $('#periodInfo', body).textContent = r ? `Du ${r[0].toLocaleDateString('fr-FR', { timeZone: 'UTC' })} au ${last.toLocaleDateString('fr-FR', { timeZone: 'UTC' })}` : '';
+      $('#ol', body).innerHTML = loadingHtml(3);
       try {
-        const rows = await api('orders' + (qs ? '?' + qs : ''));
-        $('#ol').innerHTML = rows.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>N°</th><th>Date</th><th>Client</th><th>Ville</th><th class="num">Total</th><th>Statut</th><th>Paiement</th><th>E-mail</th></tr></thead><tbody>
-          ${rows.map(o => `<tr class="click" data-id="${o.id}"><td><strong>${esc(o.order_number)}</strong>${o.promo_code ? `<div class="small muted">${esc(o.promo_code)}</div>` : ''}</td><td>${fdate(o.created_at)}</td><td>${esc(o.customer_name)}<div class="small muted">${esc(o.customer_phone)}</div></td><td>${esc(o.delivery_city || '—')}</td><td class="num">${money(o.total)}</td><td>${badge(o.status, STATUS[o.status])}</td><td>${badge(o.payment_status, PAY[o.payment_status])}</td><td>${badge(o.email_status, MAIL[o.email_status])}</td></tr>`).join('')}
-          </tbody></table></div><p class="muted small">${rows.length} commande(s)</p>` : empty('Aucune commande', 'Aucune commande ne correspond à ces critères.', 'orders');
-        $$('#ol tr[data-id]').forEach(tr => tr.onclick = () => openOrder(tr.dataset.id, loadOrders));
-      } catch (e) { $('#ol').innerHTML = errorBox(e); }
+        const rows = await api('orders' + (params.toString() ? '?' + params : ''));
+        $('#ol', body).innerHTML = rows.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>N°</th><th>Date</th><th>Client</th><th>Ville</th><th class="num">Total</th><th>Statut</th><th>Paiement</th><th>E-mail</th></tr></thead><tbody>
+          ${rows.map(o => `<tr class="click" data-id="${o.id}"><td><strong>${esc(o.order_number)}</strong>${o.is_test ? ' ' + badge('off', 'TEST') : ''}${o.promo_code ? `<div class="small muted">${esc(o.promo_code)}</div>` : ''}</td><td>${fdate(o.created_at)}</td><td>${esc(o.customer_name)}<div class="small muted">${esc(o.customer_phone)}</div></td><td>${esc(o.delivery_city || '—')}</td><td class="num">${money(o.total)}</td><td>${badge(o.status, STATUS[o.status])}</td><td>${badge(o.payment_status, PAY[o.payment_status])}</td><td>${badge(o.email_status, MAIL[o.email_status])}</td></tr>`).join('')}
+          </tbody></table></div><p class="muted small">${rows.length} commande(s)</p>` : empty('Aucune commande', f.test === 'only' ? 'Aucune commande de test sur cette période. Utilisez « Commande de test » pour en créer une.' : 'Aucune commande ne correspond à ces critères.', 'orders');
+        $$('#ol tr[data-id]', body).forEach(tr => tr.onclick = () => openOrder(tr.dataset.id, loadOrders));
+      } catch (e) { $('#ol', body).innerHTML = errorBox(e); }
     }
     loadOrders();
   };
@@ -283,11 +343,19 @@
       d.querySelector('.body').insertAdjacentHTML('afterend', `<footer>
         <a class="btn" href="/api/admin/orders/${o.id}/invoice" target="_blank" rel="noopener">${icon('print')} Facture</a>
         ${sel('payment_status', o.payment_status, Object.entries(PAY)).replace('<select', '<select style="width:auto" id="paySel"')}
-        ${next.map(s => `<button class="btn ${s === 'cancelled' ? 'btn-danger' : 'btn-primary'}" data-st="${s}">${s === 'confirmed' ? 'Confirmer' : s === 'cancelled' ? 'Annuler la commande' : 'Marquer ' + STATUS[s].toLowerCase()}</button>`).join('')}</footer>`);
+        ${next.map(s => `<button class="btn ${s === 'cancelled' ? 'btn-danger' : 'btn-primary'}" data-st="${s}">${s === 'confirmed' ? 'Confirmer la commande' : s === 'cancelled' ? 'Annuler la commande' : 'Marquer ' + STATUS[s].toLowerCase()}</button>`).join('')}</footer>`);
       d.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
         const st = b.dataset.st;
         if (st === 'cancelled' && !await confirmBox('Annuler cette commande ?', 'La commande sera marquée annulée et toute commission associée sera annulée. Cette action est enregistrée dans l’historique.', { ok: 'Annuler la commande' })) return;
-        await busy(b, async () => { try { await api('orders/' + id, { method: 'PATCH', body: { status: st } }); toast('Statut mis à jour.'); reload?.(); openOrder(id, reload); } catch (e) { fail(e); } });
+        await busy(b, async () => {
+          try {
+            const updated = await api('orders/' + id, { method: 'PATCH', body: { status: st } });
+            // Vérification : le statut renvoyé par la base doit être celui demandé (aucun changement seulement visuel).
+            if (updated.status !== st) throw new Error('Le statut n’a pas été enregistré. Réessayez.');
+            toast(st === 'confirmed' ? 'Commande confirmée et enregistrée.' : 'Statut mis à jour et enregistré.');
+            reload?.(); openOrder(id, reload);
+          } catch (e) { fail(e); }
+        });
       });
       $('#paySel').onchange = async e => { try { await api('orders/' + id, { method: 'PATCH', body: { payment_status: e.target.value } }); toast('Statut du paiement mis à jour.'); reload?.(); openOrder(id, reload); } catch (er) { fail(er); } };
     } catch (e) { d.querySelector('.body').innerHTML = errorBox(e); }
@@ -309,81 +377,220 @@
 
   // ---------------------------------------------------------------- C. Produits
   VIEWS.products = async (el) => {
-    header('Produits', 'Catalogue réel de la boutique', `<button class="btn btn-primary" id="newP">${icon('plus')}<span>Ajouter un produit</span></button>`);
+    header('Produits', 'Catalogue réel de la boutique', `<button class="btn btn-sm" id="impP">${icon('upload')}<span>Importer</span></button><button class="btn btn-sm" id="expP">${icon('download')}<span>Exporter</span></button><button class="btn btn-primary" id="newP">${icon('plus')}<span>Ajouter un produit</span></button>`);
     const [products, cats, labels] = await Promise.all([api('products'), api('categories').catch(() => []), api('labels').catch(() => [])]);
     state.cache.products = products;
     const f = state.prodFilter || (state.prodFilter = { q: '', vis: '' });
-    el.innerHTML = `<div class="toolbar"><div class="search">${icon('search')}<input type="search" id="pq" placeholder="Rechercher un produit" value="${esc(f.q)}"></div>${sel('vis', f.vis, [['', 'Tous'], ['pub', 'Publiés'], ['draft', 'Masqués'], ['out', 'En rupture']]).replace('<select', '<select id="pv" style="width:auto"')}</div><div id="pl"></div>`;
+    const selected = new Set();
+    el.innerHTML = `<div class="toolbar"><div class="search">${icon('search')}<input type="search" id="pq" placeholder="Rechercher un produit" value="${esc(f.q)}"></div>${sel('vis', f.vis, [['', 'Tous'], ['pub', 'Visibles'], ['draft', 'Masqués'], ['out', 'En rupture']]).replace('<select', '<select id="pv" style="width:auto"')}<span class="muted small" id="selInfo"></span></div><div id="pl"></div>`;
+    const filtered = () => { const term = f.q.toLowerCase(); return products.filter(p => (!term || `${p.name} ${p.slug} ${p.category || ''}`.toLowerCase().includes(term)) && (!f.vis || (f.vis === 'pub' ? p.published !== false : f.vis === 'draft' ? p.published === false : isOut(p)))); };
+    const updSel = () => { $('#selInfo', el).textContent = selected.size ? `${selected.size} sélectionné(s)` : ''; };
     const draw = () => {
-      const term = f.q.toLowerCase();
-      const list = products.filter(p => (!term || `${p.name} ${p.slug} ${p.category || ''}`.toLowerCase().includes(term)) && (!f.vis || (f.vis === 'pub' ? p.published !== false : f.vis === 'draft' ? p.published === false : isOut(p))));
-      $('#pl').innerHTML = list.length ? `<div class="table-wrap"><table class="t"><thead><tr><th>Produit</th><th>Catégorie</th><th class="num">Prix</th><th class="num">Stock</th><th>Visibilité</th><th></th></tr></thead><tbody>
-        ${list.map(p => `<tr class="click" data-id="${p.id}"><td><div class="cell-prod">${p.cover ? `<img class="thumb" src="${esc(p.cover)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}<div>${esc(p.name)}<div class="small muted">${esc(p.slug)}</div></div></div></td><td>${esc(p.category || (p.categories || [])[0] || '—')}</td><td class="num">${money(p.price)}${p.old_price ? `<div class="small muted"><s>${money(p.old_price)}</s></div>` : ''}</td><td class="num">${stockOf(p)}</td><td>${p.published === false ? badge('off', 'Masqué') : badge('ok', 'Publié')}${isOut(p) ? ' ' + badge('cancelled', 'Rupture') : ''}</td>
-        <td class="num"><button class="icon-btn" data-dup="${p.id}" title="Dupliquer">${icon('copy')}</button><button class="icon-btn" data-del="${p.id}" title="Supprimer">${icon('trash')}</button></td></tr>`).join('')}</tbody></table></div><p class="muted small">${list.length} / ${products.length} produit(s)</p>` : empty('Aucun produit', 'Aucun produit ne correspond à la recherche.', 'products');
-      $$('#pl tr[data-id]').forEach(tr => tr.onclick = e => { if (e.target.closest('button')) return; editProduct(products.find(p => p.id === tr.dataset.id), cats, labels); });
-      $$('#pl [data-dup]').forEach(b => b.onclick = async () => { if (!await confirmBox('Dupliquer ce produit ?', 'Une copie masquée (brouillon) sera créée avec ses variantes et photos.', { danger: false, ok: 'Dupliquer' })) return; await busy(b, async () => { try { await api(`products/${b.dataset.dup}/duplicate`, { method: 'POST', body: {} }); toast('Produit dupliqué (masqué).'); navigate(); } catch (e) { fail(e); } }); });
-      $$('#pl [data-del]').forEach(b => b.onclick = async () => { const p = products.find(x => x.id === b.dataset.del); if (!await confirmBox(`Supprimer « ${p.name} » ?`, 'Le produit, ses variantes et ses photos seront retirés du site. Cette action est définitive. Pour le cacher temporairement, utilisez plutôt « Masqué ».', { ok: 'Supprimer définitivement' })) return; try { await api('products/' + p.id, { method: 'DELETE' }); toast('Produit supprimé.'); navigate(); } catch (e) { fail(e); } });
+      const list = filtered();
+      $('#pl', el).innerHTML = list.length ? `<div class="table-wrap"><table class="t"><thead><tr><th style="width:36px"><input type="checkbox" id="selAll" aria-label="Tout sélectionner"></th><th>Produit</th><th>Catégorie</th><th class="num">Prix</th><th class="num">Stock</th><th>Visibilité</th><th></th></tr></thead><tbody>
+        ${list.map(p => `<tr class="click" data-id="${p.id}"><td><input type="checkbox" data-sel="${p.id}" ${selected.has(p.id) ? 'checked' : ''} aria-label="Sélectionner"></td><td><div class="cell-prod">${p.cover ? `<img class="thumb" src="${esc(p.cover)}" alt="" loading="lazy">` : '<div class="thumb"></div>'}<div>${esc(p.name)}<div class="small muted">${esc(p.slug)}</div></div></div></td><td>${esc(p.category || (p.categories || [])[0] || '—')}</td><td class="num">${money(p.price)}${p.old_price ? `<div class="small muted"><s>${money(p.old_price)}</s></div>` : ''}</td><td class="num">${stockOf(p)}</td><td>${p.published === false ? badge('off', 'Masqué') : badge('ok', 'Visible')}${isOut(p) ? ' ' + badge('cancelled', 'Rupture') : ''}</td>
+        <td class="num actions-cell"><button class="icon-btn" data-dup="${p.id}" title="Dupliquer" aria-label="Dupliquer">${icon('copy')}</button><button class="icon-btn" data-del="${p.id}" title="Supprimer" aria-label="Supprimer">${icon('trash')}</button></td></tr>`).join('')}</tbody></table></div><p class="muted small">${list.length} / ${products.length} produit(s)</p>` : empty('Aucun produit', 'Aucun produit ne correspond à la recherche.', 'products');
+      $$('#pl tr[data-id]', el).forEach(tr => tr.onclick = e => { if (e.target.closest('button,input')) return; editProduct(products.find(p => p.id === tr.dataset.id), cats, labels); });
+      $$('[data-sel]', el).forEach(c => c.onchange = () => { c.checked ? selected.add(c.dataset.sel) : selected.delete(c.dataset.sel); updSel(); });
+      $('#selAll', el)?.addEventListener('change', e => { list.forEach(p => e.target.checked ? selected.add(p.id) : selected.delete(p.id)); draw(); updSel(); });
+      $$('#pl [data-dup]', el).forEach(b => b.onclick = async () => { if (!await confirmBox('Dupliquer ce produit ?', 'Une copie masquée sera créée avec ses tailles, couleurs et photos.', { danger: false, ok: 'Dupliquer' })) return; await busy(b, async () => { try { await api(`products/${b.dataset.dup}/duplicate`, { method: 'POST', body: {} }); toast('Produit dupliqué (masqué).'); navigate(); } catch (e) { fail(e); } }); });
+      $$('#pl [data-del]', el).forEach(b => b.onclick = async () => { const p = products.find(x => x.id === b.dataset.del); if (!await confirmBox(`Supprimer « ${p.name} » ?`, 'Le produit, ses tailles, couleurs et photos seront retirés du site. Cette action est définitive. Pour le cacher temporairement, décochez plutôt « Visible sur le site ».', { ok: 'Supprimer définitivement' })) return; try { await api('products/' + p.id, { method: 'DELETE' }); toast('Produit supprimé.'); navigate(); } catch (e) { fail(e); } });
     };
-    $('#pq').oninput = e => { f.q = e.target.value; draw(); };
-    $('#pv').onchange = e => { f.vis = e.target.value; draw(); };
+    $('#pq', el).oninput = e => { f.q = e.target.value; draw(); };
+    $('#pv', el).onchange = e => { f.vis = e.target.value; draw(); };
     $('#newP').onclick = () => editProduct(null, cats, labels);
+    $('#expP').onclick = () => exportDialog(products, filtered(), [...selected]);
+    $('#impP').onclick = () => importDialog(products);
     draw();
   };
   const stockOf = p => { const vs = p.product_variants || []; if (vs.length && vs.some(v => v.stock != null)) return vs.reduce((n, v) => n + (v.stock || 0), 0); return p.stock ?? '—'; };
   const isOut = p => { const vs = p.product_variants || []; return vs.length ? vs.every(v => v.stock != null && v.stock <= 0) : (p.stock != null && p.stock <= 0); };
 
+  // ---------- Formulaire produit simplifié : l’essentiel visible, le reste dans « Options avancées ».
   function editProduct(p, cats, labels) {
-    const isNew = !p; p = p || { name: '', price: '', published: false, categories: [], product_variants: [], images: [], label_ids: [] };
-    const allCats = [...new Set([...(cats || []).map(c => c.name), ...(state.cache.products || []).flatMap(x => [x.category, ...(x.categories || [])]).filter(Boolean)])].sort();
-    const pc = new Set([...(p.categories || []), p.category].filter(Boolean));
-    const d = drawer(isNew ? 'Nouveau produit' : p.name, `<form id="pf">
-      <div class="tabs" id="ptabs"><button type="button" class="on" data-t="g">Général</button><button type="button" data-t="v">Prix et variantes</button><button type="button" data-t="m">Photos</button><button type="button" data-t="o">Organisation</button><button type="button" data-t="s">SEO</button><button type="button" data-t="p">Aperçu</button></div>
-      <div data-pane="g">${field('Nom du produit', inp('name', p.name, 'required maxlength="200"'))}${field('Identifiant (URL)', inp('slug', p.slug, 'pattern="[a-z0-9-]+" placeholder="généré automatiquement"'), 'Lettres minuscules, chiffres et tirets.')}${field('Description', `<textarea name="description">${esc(p.description || '')}</textarea>`)}${field('Détails', `<textarea name="details">${esc(typeof p.details === 'string' ? p.details : (p.details ? JSON.stringify(p.details) : ''))}</textarea>`)}
-        <div class="row">${sw('published', p.published !== false, 'Visible sur le site')}${sw('is_new', !!p.is_new, 'Marquer comme nouveauté')}</div></div>
-      <div data-pane="v" hidden><div class="row-3 row">${field('Prix (FCFA)', num('price', p.price, 'min="0" step="1" required'))}${field('Ancien prix', num('old_price', p.old_price, 'min="0" step="1"'), 'Affiché barré.')}${field('Stock', num('stock', p.stock, 'min="0" step="1"'), 'Vide = non suivi.')}</div>
-        ${field('Seuil d’alerte de stock', num('stock_threshold', p.stock_threshold, 'min="0"'))}
-        <div class="section-title">Tailles / déclinaisons du site</div><div id="vrows"></div><button type="button" class="btn btn-sm" id="addV">${icon('plus')} Ajouter une déclinaison</button>
-        <p class="muted small">Les variantes personnalisées (matières, modèles…) se gèrent dans la page Variantes.</p></div>
-      <div data-pane="m" hidden>${isNew ? '<p class="muted">Enregistrez d’abord le produit pour ajouter des photos.</p>' : `<div class="img-grid" id="imgs"></div><label class="btn" style="margin-top:14px">${icon('plus')} Ajouter des photos<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden id="upl"></label><p class="muted small">Les images sont compressées automatiquement avant l’envoi.</p>`}</div>
-      <div data-pane="o" hidden>${field('Catégorie principale', `<input type="text" name="category" list="catlist" value="${esc(p.category || '')}"><datalist id="catlist">${allCats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`)}
-        ${field('Catégories', `<div class="chips" id="catchips">${allCats.map(c => `<span class="chip ${pc.has(c) ? 'on' : ''}" data-v="${esc(c)}">${esc(c)}</span>`).join('') || '<span class="muted small">Créez des catégories dans la page Catégories.</span>'}</div>`)}
-        ${field('Badge (texte affiché par le site actuel)', inp('badge', p.badge, 'maxlength="60"'))}
-        ${field('Étiquettes', `<div class="chips" id="labchips">${(labels || []).map(l => `<span class="chip ${(p.label_ids || []).includes(l.id) ? 'on' : ''}" data-v="${l.id}"><span class="label-pv" style="background:${esc(l.bg_color)};color:${esc(l.fg_color)};padding:2px 6px">${esc(l.text)}</span></span>`).join('') || '<span class="muted small">Aucune étiquette (page Étiquettes).</span>'}</div>`)}</div>
-      <div data-pane="s" hidden>${field('Titre SEO', inp('seo_title', p.seo?.title, 'maxlength="70"'), '70 caractères maximum.')}${field('Description SEO', `<textarea name="seo_description" maxlength="170">${esc(p.seo?.description || '')}</textarea>`, '170 caractères maximum.')}</div>
-      <div data-pane="p" hidden><div id="ppv"></div></div></form>`,
-      `${!isNew ? `<a class="btn" href="/#/product?id=${esc(p.slug)}" target="_blank" rel="noopener">${icon('eye')} Voir sur le site</a>` : ''}<button class="btn" data-close2>Annuler</button><button class="btn btn-primary" id="saveP">Enregistrer</button>`);
+    const isNew = !p; p = p || { name: '', price: '', published: true, categories: [], product_variants: [], product_colors: [], images: [], label_ids: [] };
+    const allCats = [...new Set([...(cats || []).map(c => c.name), ...(state.cache.products || []).flatMap(x => [x.category, ...(x.categories || [])]).filter(Boolean)])].sort((a, b) => a.localeCompare(b, 'fr'));
+    const pending = []; // photos choisies avant le premier enregistrement
+    const d = drawer(isNew ? 'Nouveau produit' : p.name, `<form id="pf" novalidate>
+      ${field('Nom du produit *', inp('name', p.name, 'required maxlength="200" autocomplete="off"'))}
+      <div class="row">${field('Prix (FCFA) *', num('price', p.price, 'min="0" step="1" required inputmode="numeric"'))}${field('Ancien prix (facultatif)', num('old_price', p.old_price, 'min="0" step="1" inputmode="numeric"'), 'Affiché barré sur le site.')}</div>
+      ${field('Description', `<textarea name="description" rows="3">${esc(p.description || '')}</textarea>`)}
+      <div class="row">${field('Catégorie', `<input type="text" name="category" list="catlist" value="${esc(p.category || '')}" placeholder="Ex. Chaînes"><datalist id="catlist">${allCats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`)}${field('Stock', num('stock', p.stock, 'min="0" step="1" inputmode="numeric"'), 'Laissez vide si non suivi.')}</div>
+      <div class="section-title">Photos</div><div class="img-grid" id="imgs"></div>
+      <label class="btn btn-sm" style="margin-top:10px">${icon('plus')} Ajouter des photos<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden id="upl"></label>
+      <div class="section-title">Tailles / variantes</div><div id="vrows"></div><button type="button" class="btn btn-sm" id="addV">${icon('plus')} Ajouter une taille</button>
+      <div class="section-title">Couleurs</div><div id="crows"></div><button type="button" class="btn btn-sm" id="addC">${icon('plus')} Ajouter une couleur</button>
+      ${(labels || []).length ? `<div class="section-title">Étiquettes</div><div class="chips" id="labchips">${labels.map(l => `<span class="chip ${(p.label_ids || []).includes(l.id) ? 'on' : ''}" data-v="${l.id}" role="button" tabindex="0">${labelPv(l)}</span>`).join('')}</div>` : ''}
+      <div style="margin:20px 0 6px">${sw('published', p.published !== false, 'Visible sur le site')}</div>
+      <details class="advanced"><summary>Options avancées</summary>
+        ${field('Identifiant dans l’adresse (URL)', inp('slug', p.slug, 'pattern="[a-z0-9-]+" placeholder="généré automatiquement"'))}
+        ${field('Autres catégories', `<div class="chips" id="catchips">${allCats.map(c => `<span class="chip ${(p.categories || []).includes(c) ? 'on' : ''}" data-v="${esc(c)}" role="button" tabindex="0">${esc(c)}</span>`).join('') || '<span class="muted small">Aucune autre catégorie.</span>'}</div>`)}
+        ${field('Détails', `<textarea name="details" rows="2">${esc(typeof p.details === 'string' ? p.details : '')}</textarea>`)}
+        <div class="row">${field('Badge du site actuel', inp('badge', p.badge, 'maxlength="60"'))}${field('Seuil d’alerte de stock', num('stock_threshold', p.stock_threshold, 'min="0"'))}</div>
+        ${sw('is_new', !!p.is_new, 'Marquer comme nouveauté')}
+      </details></form>`,
+      `${!isNew ? `<a class="btn" href="/#/product?id=${esc(p.slug)}" target="_blank" rel="noopener">${icon('eye')} Voir sur le site</a>` : ''}<button class="btn" data-close2>Annuler</button><button class="btn btn-primary" id="saveP">${isNew ? 'Ajouter le produit' : 'Enregistrer'}</button>`);
     const form = $('#pf', d);
-    $('#ptabs', d).onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; $$('#ptabs button', d).forEach(x => x.classList.toggle('on', x === b)); $$('[data-pane]', d).forEach(x => x.hidden = x.dataset.pane !== b.dataset.t); if (b.dataset.t === 'p') preview(); };
     d.querySelector('[data-close2]').onclick = closeDrawer;
     $$('.chips', d).forEach(c => c.onclick = e => { const ch = e.target.closest('.chip'); if (ch) ch.classList.toggle('on'); });
-    const vrows = $('#vrows', d);
-    const addRow = (v = {}) => { const r = document.createElement('div'); r.className = 'row'; r.style.cssText = 'grid-template-columns:2fr 1fr 1fr 1fr auto;align-items:end'; r.dataset.id = v.id || ''; r.innerHTML = `${field('Taille / déclinaison', `<input type="text" data-k="size" value="${esc(v.size || '')}">`)}${field('Prix', `<input type="number" data-k="price" min="0" value="${v.price ?? ''}">`)}${field('Ancien prix', `<input type="number" data-k="old_price" min="0" value="${v.old_price ?? ''}">`)}${field('Stock', `<input type="number" data-k="stock" min="0" value="${v.stock ?? ''}">`)}<button type="button" class="icon-btn" style="margin-bottom:14px" title="Retirer">${icon('trash')}</button>`; r.querySelector('button').onclick = () => r.remove(); vrows.appendChild(r); };
-    (p.product_variants || []).slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)).forEach(addRow);
-    $('#addV', d).onclick = () => addRow();
-    const collect = () => {
-      const o = formData(form);
-      const body = { name: o.name, description: o.description, details: o.details, price: o.price, old_price: o.old_price, stock: o.stock, stock_threshold: o.stock_threshold, category: o.category, badge: o.badge, published: o.published, is_new: o.is_new,
-        categories: $$('#catchips .chip.on', d).map(c => c.dataset.v), label_ids: $$('#labchips .chip.on', d).map(c => c.dataset.v), seo: { title: o.seo_title, description: o.seo_description } };
-      if (o.slug) body.slug = o.slug;
-      body.variants = $$('#vrows > .row', d).map(r => { const v = { id: r.dataset.id || undefined }; $$('[data-k]', r).forEach(i => v[i.dataset.k] = i.type === 'number' ? (i.value === '' ? null : Number(i.value)) : i.value.trim()); return v; }).filter(v => v.size);
-      return body;
-    };
-    const preview = () => { const b = collect(); const img = (p.images || [])[0]?.url; $('#ppv', d).innerHTML = `<div style="background:#faf8f4;color:#211d17;padding:26px;border-radius:10px;max-width:320px;font-family:Jost,sans-serif"><div style="aspect-ratio:4/5;background:#ece8e0 ${img ? `url('${esc(img)}') center/cover` : ''}"></div><div style="font-family:'Cormorant Garamond',serif;font-size:22px;margin-top:12px">${esc(b.name || 'Nom du produit')}</div><div>${money(b.price)} ${b.old_price ? `<s style="color:#6b6459">${money(b.old_price)}</s>` : ''}</div><p style="color:#6b6459;font-size:13px">${esc((b.description || '').slice(0, 160))}</p>${b.published ? '' : '<div style="font-size:11px;color:#b5533f;letter-spacing:.1em;text-transform:uppercase">Masqué — non visible publiquement</div>'}</div>`; };
-    const drawImgs = () => { const g = $('#imgs', d); if (!g) return; g.innerHTML = (p.images || []).map(i => `<div class="im ${i.is_cover ? 'cover' : ''}"><img src="${esc(i.url)}" alt=""><div class="ops"><button type="button" class="icon-btn" data-cov="${i.id}" title="Définir comme photo principale">${i.is_cover ? '★' : '☆'}</button><button type="button" class="icon-btn" data-rm="${i.id}" title="Retirer">${icon('trash')}</button></div></div>`).join('') || '<p class="muted">Aucune photo.</p>';
+    const row = (box, html, data) => { const r = document.createElement('div'); r.className = 'row line-row'; r.dataset.id = data.id || ''; r.innerHTML = html + `<button type="button" class="icon-btn rm" title="Retirer" aria-label="Retirer">${icon('trash')}</button>`; r.querySelector('.rm').onclick = () => r.remove(); box.appendChild(r); return r; };
+    const addV = (v = {}) => row($('#vrows', d), `${field('Taille', `<input type="text" data-k="size" value="${esc(v.size || '')}" placeholder="Ex. 50 cm">`)}${field('Prix', `<input type="number" data-k="price" min="0" inputmode="numeric" value="${v.price ?? ''}">`)}${field('Stock', `<input type="number" data-k="stock" min="0" inputmode="numeric" value="${v.stock ?? ''}">`)}`, v);
+    const addC = (c = {}) => row($('#crows', d), `${field('Couleur', `<input type="text" data-k="name" value="${esc(c.name || '')}" placeholder="Ex. Or">`)}${field('Teinte', `<input type="color" data-k="hex" value="${esc(/^#[0-9a-f]{6}$/i.test(c.hex || '') ? c.hex : '#d4af37')}">`)}`, c);
+    (p.product_variants || []).slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)).forEach(addV);
+    (p.product_colors || []).slice().sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)).forEach(addC);
+    $('#addV', d).onclick = () => addV(); $('#addC', d).onclick = () => addC();
+    const rowsOf = (box, keys) => $$('.line-row', $(box, d)).map(r => { const o = { id: r.dataset.id || undefined }; $$('[data-k]', r).forEach(i => o[i.dataset.k] = i.type === 'number' ? (i.value === '' ? null : Number(i.value)) : i.value.trim()); return o; }).filter(o => o[keys]);
+    const drawImgs = () => {
+      const g = $('#imgs', d);
+      const saved = (p.images || []).map(i => `<div class="im ${i.is_cover ? 'cover' : ''}"><img src="${esc(i.url)}" alt=""><div class="ops"><button type="button" class="icon-btn" data-cov="${i.id}" title="Photo principale">${i.is_cover ? '★' : '☆'}</button><button type="button" class="icon-btn" data-rm="${i.id}" title="Retirer">${icon('trash')}</button></div></div>`).join('');
+      const waiting = pending.map((u, k) => `<div class="im"><img src="${u}" alt=""><div class="ops"><span class="small" style="padding:4px">À envoyer</span><button type="button" class="icon-btn" data-pend="${k}" title="Retirer">${icon('trash')}</button></div></div>`).join('');
+      g.innerHTML = saved + waiting || '<p class="muted small">Aucune photo. La première photo ajoutée devient la photo principale.</p>';
       $$('[data-cov]', g).forEach(b => b.onclick = async () => { try { await api(`products/${p.id}/cover`, { method: 'POST', body: { imageId: b.dataset.cov } }); p.images.forEach(i => i.is_cover = i.id === b.dataset.cov); drawImgs(); toast('Photo principale modifiée.'); } catch (e) { fail(e); } });
       $$('[data-rm]', g).forEach(b => b.onclick = async () => { if (!await confirmBox('Retirer cette photo ?', 'La photo ne sera plus affichée pour ce produit.')) return; try { await api(`products/${p.id}/images`, { method: 'DELETE', body: { imageId: b.dataset.rm } }); p.images = p.images.filter(i => i.id !== b.dataset.rm); drawImgs(); toast('Photo retirée.'); } catch (e) { fail(e); } });
+      $$('[data-pend]', g).forEach(b => b.onclick = () => { pending.splice(Number(b.dataset.pend), 1); drawImgs(); });
     };
     drawImgs();
-    $('#upl', d)?.addEventListener('change', async e => {
+    $('#upl', d).addEventListener('change', async e => {
       for (const file of e.target.files) {
-        try { const dataUrl = await compress(file); const img = await api(`products/${p.id}/images`, { method: 'POST', body: { dataUrl } }); p.images = [...(p.images || []), img]; drawImgs(); toast('Photo ajoutée.'); } catch (er) { fail(er); }
+        try { const dataUrl = await compress(file);
+          if (isNew) { pending.push(dataUrl); drawImgs(); continue; }
+          const img = await api(`products/${p.id}/images`, { method: 'POST', body: { dataUrl } }); p.images = [...(p.images || []), img]; drawImgs(); toast('Photo ajoutée.');
+        } catch (er) { fail(er); }
       }
       e.target.value = '';
     });
     $('#saveP', d).onclick = async e => {
-      if (!form.reportValidity()) return;
-      const body = collect();
-      await busy(e.currentTarget, async () => { try { const saved = await api(isNew ? 'products' : 'products/' + p.id, { method: isNew ? 'POST' : 'PATCH', body }); toast(isNew ? 'Produit créé (masqué tant que vous ne le publiez pas).' : 'Produit enregistré.'); closeDrawer(); await navigate(); if (isNew) editProduct({ ...saved, label_ids: body.label_ids }, cats, labels); } catch (er) { fail(er); } });
+      const o = formData(form);
+      if (!o.name.trim()) { form.name.focus(); return toast('Indiquez le nom du produit.', true); }
+      if (o.price == null || o.price < 0) { form.price.focus(); return toast('Indiquez un prix valide.', true); }
+      const body = { name: o.name, description: o.description, details: o.details, price: o.price, old_price: o.old_price, stock: o.stock, stock_threshold: o.stock_threshold, category: o.category, badge: o.badge, published: o.published, is_new: o.is_new,
+        categories: [...new Set([o.category, ...$$('#catchips .chip.on', d).map(c => c.dataset.v)].filter(Boolean))],
+        label_ids: $$('#labchips .chip.on', d).map(c => c.dataset.v), variants: rowsOf('#vrows', 'size'), colors: rowsOf('#crows', 'name') };
+      if (o.slug) body.slug = o.slug;
+      await busy(e.currentTarget, async () => {
+        try {
+          const saved = await api(isNew ? 'products' : 'products/' + p.id, { method: isNew ? 'POST' : 'PATCH', body });
+          let photoErrors = 0;
+          for (const dataUrl of pending) { try { await api(`products/${saved.id}/images`, { method: 'POST', body: { dataUrl } }); } catch { photoErrors++; } }
+          toast(isNew ? (saved.published === false ? 'Produit ajouté (masqué).' : 'Produit ajouté et visible sur le site.') : 'Produit enregistré.');
+          if (photoErrors) toast(`${photoErrors} photo(s) n’ont pas pu être envoyées.`, true);
+          closeDrawer(); navigate();
+        } catch (er) { fail(er); }
+      });
+    };
+  }
+
+  // ---------- Exportation CSV / JSON
+  const CSV_COLUMNS = ['slug', 'name', 'price', 'old_price', 'stock', 'category', 'categories', 'description', 'published', 'variants', 'colors', 'images'];
+  function productToRow(p) {
+    return {
+      slug: p.slug, name: p.name, price: p.price, old_price: p.old_price ?? '', stock: p.stock ?? '', category: p.category || '',
+      categories: (p.categories || []).join('|'), description: p.description || '', published: p.published !== false,
+      variants: (p.product_variants || []).map(v => `${v.size}:${v.price ?? ''}:${v.stock ?? ''}`).join(';'),
+      colors: (p.product_colors || []).map(c => `${c.name}:${c.hex}`).join(';'),
+      images: (p.images || []).map(i => i.url).join('|')
+    };
+  }
+  const csvCell = v => { const t = String(v ?? ''); return /[",;\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const toCsv = rows => [CSV_COLUMNS.join(','), ...rows.map(r => CSV_COLUMNS.map(c => csvCell(r[c])).join(','))].join('\r\n');
+  function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + text], { type })); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+  function exportDialog(all, filtered, selectedIds) {
+    const d = drawer('Exporter des produits', `<form id="ef">
+      ${field('Produits à exporter', sel('scope', selectedIds.length ? 'selected' : 'all', [['all', `Tous les produits (${all.length})`], ['filtered', `Produits filtrés (${filtered.length})`], ['selected', `Produits sélectionnés (${selectedIds.length})`]]))}
+      ${field('Format', sel('format', 'csv', [['csv', 'CSV (Excel, Google Sheets)'], ['json', 'JSON (sauvegarde complète)']]))}
+      <p class="muted small">Le fichier contient les noms, prix, stocks, catégories, tailles, couleurs, la visibilité et les adresses des photos.</p></form>`,
+      `<button class="btn" data-x>Annuler</button><button class="btn btn-primary" id="doExp">${icon('download')} Télécharger</button>`);
+    d.querySelector('[data-x]').onclick = closeDrawer;
+    $('#doExp', d).onclick = () => {
+      const o = formData($('#ef', d));
+      const list = o.scope === 'selected' ? all.filter(p => selectedIds.includes(p.id)) : o.scope === 'filtered' ? filtered : all;
+      if (!list.length) return toast('Aucun produit à exporter.', true);
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (o.format === 'json') download(`produits-221luxury-${stamp}.json`, JSON.stringify(list.map(p => ({ ...productToRow(p), categories: p.categories || [], variants: (p.product_variants || []).map(v => ({ size: v.size, price: v.price, stock: v.stock })), colors: (p.product_colors || []).map(c => ({ name: c.name, hex: c.hex })), images: (p.images || []).map(i => i.url) })), null, 2), 'application/json');
+      else download(`produits-221luxury-${stamp}.csv`, toCsv(list.map(productToRow)), 'text/csv;charset=utf-8');
+      toast(`${list.length} produit(s) exporté(s).`); closeDrawer();
+    };
+  }
+
+  // ---------- Importation CSV / JSON avec aperçu et confirmation
+  function parseCsv(text) {
+    text = text.replace(/^﻿/, '');
+    const delim = (text.split('\n')[0].match(/;/g) || []).length > (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+      else cell += ch;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    const [head, ...data] = rows.filter(r => r.some(c => c.trim()));
+    if (!head) return [];
+    const keys = head.map(h => h.trim().toLowerCase());
+    return data.map(r => Object.fromEntries(keys.map((k, i) => [k, (r[i] ?? '').trim()])));
+  }
+  const toNum = v => v === '' || v == null ? undefined : Number(String(v).replace(/\s/g, '').replace(',', '.'));
+  function normalizeImport(r) {
+    const list = v => Array.isArray(v) ? v : String(v || '').split(/[|;]/).map(x => x.trim()).filter(Boolean);
+    const variants = Array.isArray(r.variants) ? r.variants : String(r.variants || '').split(';').map(x => x.trim()).filter(Boolean).map(x => { const [size, price, stock] = x.split(':'); return { size: (size || '').trim(), price: toNum(price) ?? null, stock: toNum(stock) ?? null }; });
+    const colors = Array.isArray(r.colors) ? r.colors : String(r.colors || '').split(';').map(x => x.trim()).filter(Boolean).map(x => { const [name, hex] = x.split(':'); return { name: (name || '').trim(), hex: (hex || '#d4af37').trim() }; });
+    const pub = String(r.published ?? 'true').toLowerCase();
+    return { slug: String(r.slug || '').trim().toLowerCase(), name: String(r.name || r.nom || '').trim(), price: toNum(r.price ?? r.prix), old_price: toNum(r.old_price ?? r.ancien_prix), stock: toNum(r.stock), category: String(r.category || r.categorie || '').trim(), categories: list(r.categories), description: String(r.description || ''), published: !['false', '0', 'non', 'no'].includes(pub), variants: variants.filter(v => v.size), colors: colors.filter(c => c.name) };
+  }
+  function validateImport(item, existing) {
+    const errs = [];
+    if (!item.name) errs.push('nom manquant');
+    if (item.price == null || !Number.isFinite(item.price) || item.price < 0) errs.push('prix invalide');
+    if (item.old_price != null && !Number.isFinite(item.old_price)) errs.push('ancien prix invalide');
+    if (item.stock != null && (!Number.isInteger(item.stock) || item.stock < 0)) errs.push('stock invalide');
+    if (item.slug && !/^[a-z0-9-]+$/.test(item.slug)) errs.push('identifiant invalide');
+    item.colors.forEach(c => { if (!/^#[0-9a-f]{6}$/i.test(c.hex)) errs.push(`couleur « ${c.name} » invalide`); });
+    const slug = item.slug || item.name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const exists = existing.some(p => p.slug === slug || String(p.name).trim().toLowerCase() === item.name.toLowerCase());
+    return { errs, exists };
+  }
+  function importDialog(existing) {
+    const tpl = [{ slug: 'chaine-exemple', name: 'Chaîne exemple', price: 25000, old_price: 30000, stock: 5, category: 'Chaînes', categories: ['Chaînes', 'Nouveau'], description: 'Description du produit', published: true, variants: [{ size: '50 cm', price: 25000, stock: 3 }, { size: '60 cm', price: 28000, stock: 2 }], colors: [{ name: 'Or', hex: '#d4af37' }] }];
+    const d = drawer('Importer des produits', `<p class="muted">Importez plusieurs produits à partir d’un fichier CSV ou JSON. Rien n’est enregistré avant votre confirmation.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px"><button class="btn btn-sm" id="tplCsv">${icon('download')} Modèle CSV</button><button class="btn btn-sm" id="tplJson">${icon('download')} Modèle JSON</button></div>
+      <label class="btn btn-primary">${icon('upload')} Choisir un fichier<input type="file" id="impFile" accept=".csv,.json,text/csv,application/json" hidden></label>
+      <div id="impPrev" style="margin-top:18px"></div>`, `<button class="btn" data-x>Annuler</button><button class="btn btn-primary" id="doImp" disabled>Importer</button>`);
+    d.querySelector('[data-x]').onclick = closeDrawer;
+    $('#tplCsv', d).onclick = () => download('modele-import-produits.csv', toCsv(tpl.map(t => ({ ...t, categories: t.categories.join('|'), variants: t.variants.map(v => `${v.size}:${v.price}:${v.stock}`).join(';'), colors: t.colors.map(c => `${c.name}:${c.hex}`).join(';'), images: '' }))), 'text/csv;charset=utf-8');
+    $('#tplJson', d).onclick = () => download('modele-import-produits.json', JSON.stringify(tpl, null, 2), 'application/json');
+    let items = [];
+    $('#impFile', d).onchange = async e => {
+      const file = e.target.files[0]; if (!file) return;
+      try {
+        const text = await file.text();
+        const raw = /\.json$/i.test(file.name) || text.trim().startsWith('[') ? JSON.parse(text) : parseCsv(text);
+        if (!Array.isArray(raw) || !raw.length) throw new Error('Le fichier ne contient aucun produit.');
+        if (raw.length > 300) throw new Error('300 produits maximum par importation.');
+        items = raw.map(normalizeImport).map(it => ({ ...it, ...validateImport(it, existing) }));
+      } catch (er) { items = []; $('#impPrev', d).innerHTML = `<div class="blocked">${icon('alert')}<div><h3>Fichier illisible</h3><p>${esc(er.message)}</p></div></div>`; $('#doImp', d).disabled = true; return; }
+      const ok = items.filter(i => !i.errs.length && !i.exists), dup = items.filter(i => !i.errs.length && i.exists), bad = items.filter(i => i.errs.length);
+      $('#impPrev', d).innerHTML = `<div class="chips" style="margin-bottom:12px">${badge('ok', `${ok.length} nouveau(x)`)} ${badge('pending', `${dup.length} déjà existant(s)`)} ${badge('failed', `${bad.length} en erreur`)}</div>
+        <div class="table-wrap"><table class="t"><thead><tr><th>Produit</th><th class="num">Prix</th><th>Catégorie</th><th>Tailles</th><th>État</th></tr></thead><tbody>${items.map(i => `<tr><td>${esc(i.name || '—')}<div class="small muted">${esc(i.slug || '')}</div></td><td class="num">${Number.isFinite(i.price) ? money(i.price) : '—'}</td><td>${esc(i.category || '—')}</td><td>${i.variants.length}</td><td>${i.errs.length ? badge('failed', i.errs.join(', ')) : i.exists ? badge('pending', 'Existe déjà') : badge('ok', 'Sera créé')}</td></tr>`).join('')}</tbody></table></div>
+        ${dup.length ? `<label class="switch" style="margin-top:14px"><input type="checkbox" id="impUpd"> Mettre à jour les ${dup.length} produit(s) existant(s) (nom, prix, stock, description, catégories, visibilité — tailles, couleurs et photos existantes conservées)</label>` : ''}
+        <p class="muted small" style="margin-top:10px">Les produits en erreur sont ignorés. Les photos ne sont pas importées : ajoutez-les ensuite depuis la fiche du produit.</p>`;
+      $('#doImp', d).disabled = !ok.length && !dup.length;
+    };
+    $('#doImp', d).onclick = async e => {
+      const btn = e.currentTarget;
+      const upd = $('#impUpd', d)?.checked || false;
+      const valid = items.filter(i => !i.errs.length && (!i.exists || upd));
+      if (!valid.length) return toast('Aucun produit à importer.', true);
+      if (upd && !await confirmBox('Mettre à jour des produits existants ?', `${items.filter(i => !i.errs.length && i.exists).length} produit(s) existant(s) seront modifiés avec les valeurs du fichier.`, { ok: 'Confirmer la mise à jour' })) return;
+      await busy(btn, async () => {
+        try {
+          const r = await api('products/import', { method: 'POST', body: { items: valid.map(({ errs, exists, ...x }) => x), updateExisting: upd } });
+          toast(`Importation terminée : ${r.created} créé(s), ${r.updated} mis à jour, ${r.skipped} ignoré(s).`);
+          if (r.errors.length) toast(`${r.errors.length} erreur(s) : ${r.errors.slice(0, 3).map(x => `ligne ${x.line} (${x.message})`).join(' ; ')}`, true);
+          closeDrawer(); navigate();
+        } catch (er) { fail(er); }
+      });
     };
   }
   function compress(file, max = 1600, quality = .85) {
@@ -417,6 +624,45 @@
     draw();
     return { open };
   }
+
+  // ---------------------------------------------------------------- Livraison
+  VIEWS.delivery = async (el) => {
+    header('Livraison', 'Modes de livraison proposés aux clients', `<button class="btn btn-primary" id="newMode">${icon('plus')}<span>Ajouter une livraison</span></button>`);
+    let { modes, saved } = await api('delivery');
+    const save = async (next, msg) => {
+      const r = await api('delivery', { method: 'PUT', body: { modes: next } });
+      modes = r.modes; saved = true; draw(); toast(msg);
+    };
+    const draw = () => {
+      el.innerHTML = `${saved ? '' : `<div class="notice">${icon('details')}<div><h3>Réglages actuels du site</h3><p>Ces modes sont ceux affichés aujourd’hui par votre site. Ils seront enregistrés dans la base dès votre première modification.</p></div></div>`}
+        <div class="card" style="padding:0">${modes.length ? modes.map((m, i) => `<div class="sec-row delivery-row">
+          <div class="dl-main"><div><strong>${esc(m.label)}</strong> ${m.active ? badge('ok', 'Active') : badge('off', 'Désactivée')}</div>
+            <div class="small muted">${esc(m.description || '')}</div>${m.zones?.length ? `<div class="small" style="margin-top:4px">Zones : ${m.zones.map(esc).join(', ')}</div>` : ''}</div>
+          <div class="dl-price">${m.price ? money(m.price) : 'Gratuit'}</div>
+          <div class="dl-actions"><button class="icon-btn" data-mv="-1" data-i="${i}" ${i === 0 ? 'disabled' : ''} title="Monter" aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" data-i="${i}" ${i === modes.length - 1 ? 'disabled' : ''} title="Descendre" aria-label="Descendre">${icon('down')}</button><button class="icon-btn" data-tg="${i}" title="${m.active ? 'Désactiver' : 'Activer'}" aria-label="${m.active ? 'Désactiver' : 'Activer'}">${icon(m.active ? 'eyeoff' : 'eye')}</button><button class="icon-btn" data-ed="${i}" title="Modifier" aria-label="Modifier">${icon('edit')}</button><button class="icon-btn" data-rm="${i}" title="Supprimer" aria-label="Supprimer">${icon('trash')}</button></div></div>`).join('') : empty('Aucun mode de livraison', 'Ajoutez au moins un mode pour que les clients puissent commander.', 'delivery')}</div>
+        <p class="muted small" style="margin-top:12px">Les modes actifs apparaissent automatiquement, dans cet ordre, au moment de la commande sur le site. Le tarif est recalculé par le serveur à chaque commande.</p>`;
+      $$('[data-mv]', el).forEach(b => b.onclick = async () => { const i = +b.dataset.i, j = i + +b.dataset.mv, next = modes.slice(); [next[i], next[j]] = [next[j], next[i]]; try { await save(next, 'Ordre enregistré.'); } catch (e) { fail(e); } });
+      $$('[data-tg]', el).forEach(b => b.onclick = async () => { const i = +b.dataset.tg, next = modes.map((m, k) => k === i ? { ...m, active: !m.active } : m); try { await save(next, next[i].active ? 'Livraison activée.' : 'Livraison désactivée.'); } catch (e) { fail(e); } });
+      $$('[data-ed]', el).forEach(b => b.onclick = () => edit(+b.dataset.ed));
+      $$('[data-rm]', el).forEach(b => b.onclick = async () => { const m = modes[+b.dataset.rm]; if (!await confirmBox(`Supprimer « ${m.label} » ?`, 'Ce mode ne sera plus proposé aux clients. Les commandes passées gardent leur mode et leur tarif.', { ok: 'Supprimer' })) return; try { await save(modes.filter((_, k) => k !== +b.dataset.rm), 'Livraison supprimée.'); } catch (e) { fail(e); } });
+    };
+    const edit = (i) => {
+      const isNew = i == null; const m = isNew ? { active: true, price: 0, zones: [] } : modes[i];
+      const d = drawer(isNew ? 'Nouvelle livraison' : 'Modifier la livraison', `<form id="mf">${field('Nom affiché au client *', inp('label', m.label, 'required maxlength="80" placeholder="Ex. Livraison express Dakar"'))}
+        ${field('Description', inp('description', m.description, 'maxlength="300" placeholder="Ex. Livraison sous 24 h"'))}
+        <div class="row">${field('Prix (FCFA)', num('price', m.price, 'min="0" step="1" required inputmode="numeric"'), '0 = gratuit')}${field('Zones concernées', inp('zones', (m.zones || []).join(', '), 'placeholder="Dakar, Pikine, Rufisque"'), 'Séparées par des virgules.')}</div>
+        ${sw('active', m.active !== false, 'Proposée aux clients')}</form>`, `<button class="btn" data-x>Annuler</button><button class="btn btn-primary" id="sm">Enregistrer</button>`);
+      d.querySelector('[data-x]').onclick = closeDrawer;
+      $('#sm', d).onclick = async e => {
+        const f = $('#mf', d); if (!f.reportValidity()) return;
+        const o = formData(f); const item = { ...m, label: o.label, description: o.description, price: o.price ?? 0, zones: String(o.zones || '').split(',').map(z => z.trim()).filter(Boolean), active: o.active };
+        const next = isNew ? [...modes, item] : modes.map((x, k) => k === i ? item : x);
+        await busy(e.currentTarget, async () => { try { await save(next, isNew ? 'Livraison ajoutée.' : 'Livraison modifiée.'); closeDrawer(); } catch (er) { fail(er); } });
+      };
+    };
+    $('#newMode').onclick = () => edit(null);
+    draw();
+  };
 
   // ---------------------------------------------------------------- D. Variantes
   VIEWS.variants = async (el) => {
@@ -672,7 +918,7 @@
       });
       $('#saveS', d).onclick = e => save(false, e.currentTarget);
       $('#pubS', d).onclick = async e => { const b = e.currentTarget; if (await confirmBox('Publier cette section ?', 'Elle sera visible immédiatement sur le site public à l’emplacement choisi.', { danger: false, ok: 'Publier' })) save(true, b); };
-      $('#unpub', d)?.addEventListener('click', async e => { if (!await confirmBox('Retirer du site ?', 'La section restera dans vos brouillons.', { ok: 'Retirer' })) return; await busy(e.currentTarget, async () => { try { await api(`sections/${s.id}/publish`, { method: 'POST', body: { publish: false } }); sections = await api('sections'); closeDrawer(); drawMine(); toast('Section retirée du site.'); } catch (er) { fail(er); } }); });
+      $('#unpub', d)?.addEventListener('click', async e => { const b = e.currentTarget; if (!await confirmBox('Retirer du site ?', 'La section restera dans vos brouillons.', { ok: 'Retirer' })) return; await busy(b, async () => { try { await api(`sections/${s.id}/publish`, { method: 'POST', body: { publish: false } }); sections = await api('sections'); closeDrawer(); drawMine(); toast('Section retirée du site.'); } catch (er) { fail(er); } }); });
       $('#verB', d).onclick = async () => { try { const v = await api(`sections/${s.id}/versions`); $('#vers', d).innerHTML = `<div class="section-title">Versions publiées</div>` + (v.length ? `<ul class="feed">${v.map(x => `<li><span>Version ${x.version}</span><button class="btn btn-sm" data-rv="${x.version}" type="button">Restaurer dans le brouillon</button><time>${fdate(x.created_at)}</time></li>`).join('')}</ul>` : '<p class="muted">Aucune version publiée.</p>'); $$('[data-rv]', d).forEach(b => b.onclick = async () => { const snap = v.find(x => x.version === Number(b.dataset.rv)).snapshot; if (!await confirmBox('Restaurer cette version ?', 'Le brouillon actuel sera remplacé. Publiez ensuite pour la remettre en ligne.', { danger: false, ok: 'Restaurer' })) return; try { await api('sections/' + s.id, { method: 'PATCH', body: { title: snap.title, settings: snap.settings, custom_html: snap.custom_html, custom_css: snap.custom_css } }); sections = await api('sections'); closeDrawer(); editSection(sections.find(x => x.id === s.id)); toast('Version restaurée dans le brouillon.'); } catch (e) { fail(e); } }); } catch (e) { fail(e); } };
     };
     drawMine();
@@ -734,7 +980,7 @@
   };
 
   // ---------------------------------------------------------------- J. Paramètres
-  const SETTINGS_TABS = [['security', 'Sécurité et sessions'], ['notifications', 'Notifications'], ['store', 'Informations de la boutique'], ['shipping', 'Livraison'], ['orders', 'Gestion des commandes'], ['stock', 'Réglages des stocks'], ['seo', 'Référencement SEO'], ['integrations', 'Intégrations'], ['general', 'Préférences générales']];
+  const SETTINGS_TABS = [['security', 'Sécurité et sessions'], ['notifications', 'Notifications'], ['store', 'Informations de la boutique'], ['orders', 'Gestion des commandes'], ['stock', 'Réglages des stocks'], ['seo', 'Référencement SEO'], ['integrations', 'Intégrations'], ['general', 'Préférences générales']];
   VIEWS.settings = async (el, sub) => {
     const tab = SETTINGS_TABS.some(t => t[0] === sub) ? sub : 'security';
     header('Paramètres', SETTINGS_TABS.find(t => t[0] === tab)[1]);
@@ -809,9 +1055,6 @@
       box.innerHTML = `<div class="card"><h2>Notifications des commandes</h2><dl class="dl"><dt>Envoi des e-mails</dt><dd>EmailJS (configuré dans le site public)</dd><dt>Adresse de réception</dt><dd>221luxury@gmail.com</dd><dt>Ordre de traitement</dt><dd>La commande est d’abord enregistrée en base, puis l’e-mail est envoyé. Le résultat de l’envoi est visible sur chaque commande.</dd></dl><p class="muted small" style="margin-top:14px">L’adresse de réception est définie dans le modèle EmailJS du site actuel. Elle n’est pas modifiable ici pour ne pas créer un réglage sans effet réel.</p></div>`;
     },
     store: box => settingsForm(box, 'store', 'Informations de la boutique', v => `${field('Nom commercial', inp('name', v.name || '221 LUXURY'))}<div class="row">${field('Téléphone', inp('phone', v.phone || '+221 77 846 21 57'))}${field('WhatsApp', inp('whatsapp', v.whatsapp))}</div>${field('E-mail', `<input type="email" name="email" value="${esc(v.email || '221luxury@gmail.com')}">`)}${field('Adresse', inp('address', v.address || 'Dakar, Sénégal'))}${field('Mentions légales (NINEA, RCCM…)', inp('legal', v.legal))}`, 'Ces informations figurent sur les factures.'),
-    async shipping(box) {
-      await settingsForm(box, 'shipping', 'Livraison', v => ['dakar', 'banlieue', 'pickup'].map(k => `<div class="row">${field('Libellé', inp(k + '_label', v[k + '_label']))}${field('Tarif (FCFA)', num(k + '_price', v[k + '_price'], 'min="0" step="1"'))}</div>`).join(''), 'Les tarifs sont appliqués par le serveur lors de l’enregistrement des commandes et affichés sur le site public.');
-    },
     orders: box => settingsForm(box, 'orders', 'Gestion des commandes', v => field('Un panier est considéré abandonné après (minutes)', num('abandoned_after_minutes', v.abandoned_after_minutes || 60, 'min="15" max="10080"'))),
     stock: box => settingsForm(box, 'stock', 'Réglages des stocks', v => field('Seuil global de stock faible', num('low_stock_threshold', v.low_stock_threshold ?? 3, 'min="0"'), 'Utilisé dans la page Détails pour signaler les produits à réapprovisionner.')),
     seo: box => settingsForm(box, 'seo', 'Référencement SEO', v => `${field('Titre de la page d’accueil', inp('site_title', v.site_title, 'maxlength="70"'), '70 caractères maximum.')}${field('Description', `<textarea name="meta_description" maxlength="170">${esc(v.meta_description || '')}</textarea>`, '170 caractères maximum.')}`, 'Le SEO de chaque produit se règle dans sa fiche (onglet SEO).'),
