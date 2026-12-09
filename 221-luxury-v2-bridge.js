@@ -1,0 +1,295 @@
+/* 221 LUXURY — Pont entre le gestionnaire v2 et le site public.
+ * Rôle : appliquer couleurs, étiquettes, sections, réglages de livraison/SEO ; enregistrer commandes,
+ * paniers abandonnés et visites ; vérifier les codes promo côté serveur.
+ * Principe de sécurité : si l'API est indisponible ou la base non installée, le site garde EXACTEMENT
+ * son comportement actuel (aucune fonctionnalité existante n'est retirée).
+ */
+(function () {
+  'use strict';
+  if (window.__LUX221_V2_BRIDGE__) return;
+  window.__LUX221_V2_BRIDGE__ = true;
+
+  // ------------------------------------------------------------------ rendu des sections
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var safeUrl = function (u) { u = String(u || '').trim(); return /^(https:\/\/|\/|#)/.test(u) ? u : ''; };
+  var money = function (n) { return Math.round(Number(n) || 0).toLocaleString('fr-FR') + ' FCFA'; };
+  var btn = function (s) { return s.button_text && safeUrl(s.button_link) ? '<a class="btn btn-solid" href="' + esc(safeUrl(s.button_link)) + '">' + esc(s.button_text) + '</a>' : ''; };
+  var paras = function (t) { return String(t || '').split(/\n{2,}/).filter(Boolean).map(function (p) { return '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>'; }).join(''); };
+
+  var BASE_CSS = '.lux2{padding:clamp(3rem,7vw,6rem) clamp(1.2rem,5vw,4rem);font-family:var(--font-sans,Jost,sans-serif);color:var(--text-on-light,#211d17);background:var(--paper,#faf8f4)}' +
+    '.lux2 .lux2-in{max-width:1320px;margin:0 auto}.lux2 h2{font-family:var(--font-display,serif);font-weight:400;font-size:clamp(2rem,4vw,3.2rem);margin:.2em 0 .4em;line-height:1.05}' +
+    '.lux2 .eyebrow2{font-size:.72rem;letter-spacing:.32em;text-transform:uppercase;color:var(--gold-3,#96773c)}.lux2 p{color:var(--text-on-light-dim,#6b6459);line-height:1.7;max-width:62ch}' +
+    '.lux2-dark{background:var(--ink,#17140f);color:var(--text-on-dark,#f4efe4)}.lux2-dark p{color:var(--text-on-dark-dim,#bdb6a8)}.lux2-center{text-align:center}.lux2-center p{margin-inline:auto}' +
+    '.lux2-hero{position:relative;min-height:62vh;display:grid;align-items:end;background-size:cover;background-position:center}.lux2-hero::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(23,20,15,.1),rgba(23,20,15,.75))}.lux2-hero .lux2-in{position:relative;width:100%}' +
+    '.lux2-track{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(240px,1fr);gap:1.2rem;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:.6rem}.lux2-track>*{scroll-snap-align:start}' +
+    '.lux2-slides{grid-auto-columns:100%}.lux2-slide{min-height:56vh;background-size:cover;background-position:center;position:relative;display:grid;align-items:end;padding:clamp(1.5rem,4vw,3rem)}.lux2-slide::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,transparent,rgba(23,20,15,.7))}.lux2-slide>div{position:relative;color:#f4efe4}.lux2-slide p{color:#e9e2d4}' +
+    '.lux2-grid{display:grid;gap:1.4rem;grid-template-columns:repeat(var(--cols,4),minmax(0,1fr))}@media(max-width:900px){.lux2-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
+    '.lux2-card{display:block;text-decoration:none;color:inherit}.lux2-card .im{aspect-ratio:4/5;background:var(--stone,#ece8e0) center/cover}.lux2-card h3{font-family:var(--font-display,serif);font-weight:400;font-size:1.25rem;margin:.8rem 0 .2rem}.lux2-card .pr{font-size:.9rem}.lux2-card .pr s{color:var(--text-on-light-dim,#6b6459);margin-left:.5rem}' +
+    '.lux2-banner{display:flex;gap:2rem;align-items:center;justify-content:space-between;flex-wrap:wrap}.lux2-split{display:grid;gap:clamp(1.5rem,4vw,4rem);grid-template-columns:1fr 1fr;align-items:center}.lux2-split .im{aspect-ratio:4/5;background:var(--stone,#ece8e0) center/cover}.lux2-split.rev .im{order:2}@media(max-width:800px){.lux2-split{grid-template-columns:1fr}.lux2-split.rev .im{order:0}}' +
+    '.lux2 blockquote{font-family:var(--font-display,serif);font-size:clamp(1.4rem,2.6vw,2rem);font-style:italic;border-left:2px solid var(--gold-2,#c9a25f);margin:2rem 0;padding-left:1.4rem}' +
+    '.lux2-custom iframe{width:100%;border:0;display:block}.lux2 .btn{margin-top:1.2rem}';
+
+  function productCards(s, products) {
+    var list = (s.product_slugs || []).map(function (slug) { return products && products[slug]; }).filter(Boolean);
+    if (!list.length) return '<p style="opacity:.6">Aucun produit sélectionné.</p>';
+    return list.map(function (p) {
+      return '<a class="lux2-card" href="#/product?id=' + encodeURIComponent(p.slug) + '"><div class="im" style="background-image:url(\'' + esc(safeUrl(p.image)) + '\')"></div><h3>' + esc(p.name) + '</h3><div class="pr">' + money(p.price) + (p.old_price ? '<s>' + money(p.old_price) + '</s>' : '') + '</div></a>';
+    }).join('');
+  }
+
+  var R = {
+    hero: function (s) { return '<section class="lux2 lux2-dark lux2-hero" style="background-image:url(\'' + esc(safeUrl(s.image_url)) + '\')"><div class="lux2-in' + (s.align === 'center' ? ' lux2-center' : '') + '">' + (s.eyebrow ? '<span class="eyebrow2">' + esc(s.eyebrow) + '</span>' : '') + '<h2>' + esc(s.heading) + '</h2>' + paras(s.text) + btn(s) + '</div></section>'; },
+    slider: function (s) { return '<section class="lux2 lux2-dark" style="padding:0"><div class="lux2-track lux2-slides">' + (s.slides || []).slice(0, 8).map(function (x) { return '<div class="lux2-slide" style="background-image:url(\'' + esc(safeUrl(x.image_url)) + '\')"><div><h2>' + esc(x.heading) + '</h2>' + paras(x.text) + btn(x) + '</div></div>'; }).join('') + '</div></section>'; },
+    banner: function (s) { var bg = /^#[0-9a-f]{6}$/i.test(s.bg || '') ? s.bg : ''; return '<section class="lux2 lux2-dark" ' + (bg ? 'style="background:' + bg + '"' : '') + '><div class="lux2-in lux2-banner"><div>' + (s.eyebrow ? '<span class="eyebrow2">' + esc(s.eyebrow) + '</span>' : '') + '<h2>' + esc(s.heading) + '</h2>' + paras(s.text) + '</div>' + btn(s) + '</div></section>'; },
+    'text-image': function (s) { return '<section class="lux2"><div class="lux2-in lux2-split' + (s.image_side === 'right' ? ' rev' : '') + '"><div class="im" style="background-image:url(\'' + esc(safeUrl(s.image_url)) + '\')"></div><div>' + (s.eyebrow ? '<span class="eyebrow2">' + esc(s.eyebrow) + '</span>' : '') + '<h2>' + esc(s.heading) + '</h2>' + paras(s.text) + btn(s) + '</div></div></section>'; },
+    editorial: function (s) { return '<section class="lux2"><div class="lux2-in" style="max-width:820px">' + (s.eyebrow ? '<span class="eyebrow2">' + esc(s.eyebrow) + '</span>' : '') + '<h2>' + esc(s.heading) + '</h2>' + paras(s.text) + (s.quote ? '<blockquote>' + esc(s.quote) + '</blockquote>' : '') + '</div></section>'; },
+    categories: function (s, ctx) { var cats = (ctx.categories || []).filter(function (c) { return !(s.category_slugs || []).length || s.category_slugs.indexOf(c.slug) >= 0; }); return '<section class="lux2"><div class="lux2-in"><h2>' + esc(s.heading || 'Nos catégories') + '</h2><div class="lux2-grid" style="--cols:' + Math.min(4, Math.max(2, cats.length || 2)) + '">' + cats.map(function (c) { return '<a class="lux2-card" href="#/shop?cat=' + encodeURIComponent(c.slug) + '"><div class="im" style="background-image:url(\'' + esc(safeUrl(c.image_url)) + '\')"></div><h3>' + esc(c.name) + '</h3></a>'; }).join('') + '</div></div></section>'; },
+    custom: function (s) {
+      // Bloc personnalisé : iframe SANS scripts (sandbox vide) => aucune exécution de code possible.
+      var doc = '<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0}' + String(s.custom_css || '').replace(/<\//g, '<\\/') + '</style></head><body>' + String(s.custom_html || '') + '</body></html>';
+      return '<section class="lux2-custom"><iframe sandbox="" referrerpolicy="no-referrer" loading="lazy" title="' + esc(s.title || 'Section') + '" style="height:' + Math.min(2000, Math.max(80, Number(s.settings && s.settings.height) || 420)) + 'px" srcdoc="' + esc(doc) + '"></iframe></section>';
+    }
+  };
+  ['product-grid', 'carousel', 'popular', 'new-arrivals', 'promotions', 'featured-collection'].forEach(function (t) {
+    R[t] = function (s, ctx) {
+      var inner = productCards(s, ctx.products);
+      var body = t === 'carousel' ? '<div class="lux2-track">' + inner + '</div>' : '<div class="lux2-grid" style="--cols:' + (Number(s.columns) || 4) + '">' + inner + '</div>';
+      return '<section class="lux2' + (t === 'promotions' ? ' lux2-dark' : '') + '"><div class="lux2-in">' + (s.eyebrow ? '<span class="eyebrow2">' + esc(s.eyebrow) + '</span>' : '') + '<h2>' + esc(s.heading) + '</h2>' + paras(s.text) + body + '</div></section>';
+    };
+  });
+
+  function renderSection(section, ctx) {
+    var fn = R[section.template];
+    if (!fn) return '';
+    var settings = Object.assign({}, section.settings || {}, section.template === 'custom' ? { custom_html: section.custom_html, custom_css: section.custom_css, title: section.title } : {});
+    try { return fn(settings, ctx || {}); } catch (e) { return ''; }
+  }
+
+  window.LUX221Sections = { render: renderSection, css: BASE_CSS, templates: Object.keys(R) };
+  if (window.__LUX221_RENDER_ONLY__) return;
+
+  // ------------------------------------------------------------------ intégration au site public
+  var API = '/api/shop/';
+  function post(path, body, timeoutMs) {
+    var ctrl = window.AbortController ? new AbortController() : null;
+    var t = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs || 8000) : null;
+    return fetch(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl && ctrl.signal, credentials: 'same-origin', keepalive: path !== 'order' })
+      .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+      .finally(function () { if (t) clearTimeout(t); });
+  }
+  function ls(key, val) { try { if (val === undefined) return localStorage.getItem(key); localStorage.setItem(key, val); } catch (e) { return null; } }
+  function rid(n) { var a = new Uint8Array(n || 16); (window.crypto || {}).getRandomValues ? crypto.getRandomValues(a) : a.forEach(function (_, i) { a[i] = Math.random() * 256; }); return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); }
+  function cartLines() {
+    try {
+      return (typeof readCart === 'function' ? readCart() : []).map(function (l) {
+        var unit = null;
+        try { if (typeof getLineUnitPrice === 'function' && typeof getProductById === 'function') unit = getLineUnitPrice(Object.assign({}, l, { product: getProductById(l.id) })); } catch (e) {}
+        return { id: l.id, qty: l.qty, size: l.size || null, color: l.color || null, personalization: l.personalization || null, unitPrice: unit };
+      });
+    } catch (e) { return []; }
+  }
+  function cartKey() { var k = ls('221luxury_v2_cart_key'); if (!k) { k = 'c' + rid(12); ls('221luxury_v2_cart_key', k); } return k; }
+
+  var config = null;
+
+  // 1. Visites (agrégées, aucune donnée personnelle)
+  try {
+    if (!sessionStorage.getItem('221luxury_v2_visit')) {
+      sessionStorage.setItem('221luxury_v2_visit', '1');
+      var today = new Date().toISOString().slice(0, 10);
+      var first = ls('221luxury_v2_visit_day') !== today;
+      ls('221luxury_v2_visit_day', today);
+      post('visit', { firstToday: first }, 4000).catch(function () {});
+    }
+  } catch (e) {}
+
+  // 2. Couleurs du site
+  var THEME_MAP = { primary: ['--gold-2'], secondary: ['--gold-1'], highlight: ['--gold-3'], text: ['--text-on-light', '--ink'], text_muted: ['--text-on-light-dim'], background: ['--paper'], background_alt: ['--champagne', '--stone'], card: ['--paper-2'], border: ['--line-on-light'] };
+  function applyTheme(t) {
+    if (!t) return;
+    var css = ':root{';
+    Object.keys(THEME_MAP).forEach(function (k) { if (/^#[0-9a-f]{6}$/i.test(t[k] || '')) THEME_MAP[k].forEach(function (v) { css += v + ':' + t[k] + ';'; }); });
+    css += '}';
+    if (/^#[0-9a-f]{6}$/i.test(t.button_bg || '')) css += '.btn-solid{background:' + t.button_bg + '!important;}';
+    if (/^#[0-9a-f]{6}$/i.test(t.button_text || '')) css += '.btn-solid{color:' + t.button_text + '!important;}';
+    var el = document.getElementById('lux221-v2-theme') || document.head.appendChild(Object.assign(document.createElement('style'), { id: 'lux221-v2-theme' }));
+    el.textContent = css;
+  }
+
+  // 3. Étiquettes sur les cartes produits
+  function decorateCards(root) {
+    if (!config || !config.labels) return;
+    (root || document).querySelectorAll('.product-card .media-link[href*="id="]').forEach(function (a) {
+      var media = a.closest('.product-media');
+      if (!media || media.querySelector('.lux2-labels')) return;
+      var id = decodeURIComponent((a.getAttribute('href').split('id=')[1] || '').split('&')[0]);
+      var labels = config.labels[id];
+      if (!labels || !labels.length) return;
+      var box = document.createElement('div');
+      box.className = 'lux2-labels';
+      box.style.cssText = 'position:absolute;left:10px;bottom:10px;display:flex;flex-wrap:wrap;gap:4px;z-index:2;pointer-events:none';
+      labels.sort(function (x, y) { return x.order - y.order; }).forEach(function (l) {
+        var s = document.createElement('span');
+        var outline = l.style === 'outline', gold = l.style === 'gold';
+        s.textContent = l.text;
+        s.style.cssText = 'font:500 10px/1 var(--font-sans,sans-serif);letter-spacing:.14em;text-transform:uppercase;padding:5px 8px;' +
+          (gold ? 'background:var(--gold-grad);color:#201a10;' : outline ? 'background:transparent;border:1px solid ' + l.bg + ';color:' + l.bg + ';' : 'background:' + l.bg + ';color:' + l.fg + ';');
+        box.appendChild(s);
+      });
+      media.appendChild(box);
+    });
+  }
+
+  // 4. Sections publiées
+  function mountSections() {
+    if (!config || !config.sections || !config.sections.length) return;
+    var home = document.getElementById('view-home');
+    var shop = document.getElementById('view-shop');
+    if (!document.getElementById('lux221-v2-sections-css')) {
+      var st = document.createElement('style'); st.id = 'lux221-v2-sections-css'; st.textContent = BASE_CSS; document.head.appendChild(st);
+    }
+    var ctx = { products: config.products || {}, categories: config.categories || [] };
+    var groups = {};
+    config.sections.forEach(function (s) { (groups[s.placement] = groups[s.placement] || []).push(s); });
+    Object.keys(groups).forEach(function (placement) {
+      var anchor, where;
+      if (placement === 'shop_top') { anchor = shop; where = 'afterbegin'; }
+      else if (placement === 'home_top') { anchor = home; where = 'afterbegin'; }
+      else if (placement === 'home_bottom') { anchor = home; where = 'beforeend'; }
+      else { anchor = home && home.querySelector('.hero'); where = 'afterend'; }
+      if (!anchor) return;
+      var id = 'lux221-v2-' + placement;
+      var old = document.getElementById(id); if (old) old.remove();
+      var wrap = document.createElement('div');
+      wrap.id = id;
+      wrap.innerHTML = groups[placement].sort(function (a, b) { return a.position - b.position; }).map(function (s) { return renderSection(s, ctx); }).join('');
+      anchor.insertAdjacentElement(where, wrap);
+    });
+  }
+
+  // 5. Livraison et SEO
+  function applyDelivery(modes) {
+    try {
+      if (!modes || typeof DELIVERY_MODES !== 'object') return;
+      Object.keys(modes).forEach(function (k) {
+        if (!DELIVERY_MODES[k]) return;
+        DELIVERY_MODES[k].label = modes[k].label;
+        DELIVERY_MODES[k].price = Number(modes[k].price) || 0;
+        var card = document.querySelector('.delivery-card[data-mode="' + k + '"]');
+        if (card) {
+          var t = card.querySelector('.delivery-title'); if (t) t.textContent = modes[k].label;
+          var p = card.querySelector('.delivery-price'); if (p) p.textContent = modes[k].price ? money(modes[k].price).replace(/ /g, ' ') : 'Gratuit';
+        }
+      });
+    } catch (e) {}
+  }
+  function applySeo(seo) {
+    if (!seo) return;
+    if (seo.meta_description) { var m = document.querySelector('meta[name="description"]'); if (m) m.setAttribute('content', seo.meta_description); }
+    if (seo.site_title && (!location.hash || location.hash === '#/' || location.hash === '#')) document.title = seo.site_title;
+  }
+
+  // 6. Codes promo vérifiés par le serveur (repli sur le comportement actuel si l'API est indisponible)
+  var originalApplyPromo = window.applyPromo;
+  if (typeof originalApplyPromo === 'function') {
+    window.applyPromo = function () {
+      var input = document.getElementById('promoCode');
+      var code = input ? input.value.trim().toUpperCase() : '';
+      if (!code) return originalApplyPromo.apply(this, arguments);
+      var self = this, args = arguments;
+      post('promo', { code: code, lines: cartLines() }, 6000).then(function (r) {
+        if (!r || !r.ok) return originalApplyPromo.apply(self, args); // base non installée => ancien fonctionnement
+        var d = r.data;
+        if (d.reason === 'INVALID' && code === 'LUXURY10') return originalApplyPromo.apply(self, args); // code historique conservé
+        try { promoDiscount = d.ok ? d.discount : 0; } catch (e) {}
+        window.__LUX221_PROMO__ = d.ok ? code : null;
+        if (typeof showToast === 'function') showToast(d.message);
+        if (typeof renderCartPage === 'function') renderCartPage();
+      }).catch(function () { originalApplyPromo.apply(self, args); });
+    };
+  }
+
+  // 7. Commandes : enregistrement en base AVANT l'envoi de l'e-mail
+  function wrapEmail() {
+    if (!window.emailjs || window.emailjs.__lux221Wrapped || typeof window.emailjs.send !== 'function') return false;
+    var originalSend = window.emailjs.send.bind(window.emailjs);
+    window.emailjs.send = function (service, template, params) {
+      var m = /\((221-\d{6,12})\)/.exec((params && params.email_subject) || '');
+      if (!m) return originalSend.apply(null, arguments);
+      var orderNumber = m[1];
+      var key = 'o' + orderNumber.replace(/[^0-9]/g, '') + rid(4);
+      var v = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+      var payload = {
+        idempotencyKey: key, orderNumber: orderNumber, cartKey: ls('221luxury_v2_cart_key'),
+        customer: { name: v('custName'), phone: v('custPhone'), email: v('custEmail'), address: v('custAddress'), city: v('custCity'), note: v('custNote') },
+        deliveryMode: typeof selectedDeliveryMode !== 'undefined' ? selectedDeliveryMode : null,
+        lines: cartLines(), promoCode: window.__LUX221_PROMO__ || (document.getElementById('promoCode') || {}).value || null,
+        clientTotal: (function () { try { return cartSubtotal() + DELIVERY_MODES[selectedDeliveryMode].price - promoDiscount; } catch (e) { return null; } })()
+      };
+      var args = arguments;
+      return post('order', payload, 9000).catch(function () { return { ok: false }; }).then(function (saved) {
+        window.__LUX221_LAST_ORDER__ = saved;
+        return originalSend.apply(null, args).then(function (res) {
+          if (saved && saved.ok) post('order-email', { idempotencyKey: key, status: 'sent' }, 4000).catch(function () {});
+          return res;
+        }, function (err) {
+          if (saved && saved.ok) post('order-email', { idempotencyKey: key, status: 'failed' }, 4000).catch(function () {});
+          throw err;
+        });
+      });
+    };
+    window.emailjs.__lux221Wrapped = true;
+    return true;
+  }
+  if (!wrapEmail()) { var tries = 0; var iv = setInterval(function () { if (wrapEmail() || ++tries > 40) clearInterval(iv); }, 250); }
+
+  // 8. Paniers abandonnés (contenu du panier ; coordonnées uniquement avec consentement explicite)
+  var cartTimer = null;
+  function syncCart() {
+    clearTimeout(cartTimer);
+    cartTimer = setTimeout(function () {
+      var consent = !!(document.getElementById('lux2Consent') || {}).checked;
+      var v = function (id) { var el = document.getElementById(id); return el ? el.value : ''; };
+      post('cart', { cartKey: cartKey(), lines: cartLines(), consent: consent, contact: consent ? { name: v('custName'), phone: v('custPhone'), email: v('custEmail') } : null }, 5000).catch(function () {});
+    }, 1500);
+  }
+  var originalWriteCart = window.writeCart;
+  if (typeof originalWriteCart === 'function') {
+    window.writeCart = function () { var r = originalWriteCart.apply(this, arguments); syncCart(); return r; };
+  }
+  function addConsent() {
+    var form = document.querySelector('#checkoutForm form');
+    if (!form || document.getElementById('lux2Consent')) return;
+    var submit = form.querySelector('#submitOrderBtn');
+    var holder = submit && submit.parentElement;
+    if (!holder) return;
+    var label = document.createElement('label');
+    label.style.cssText = 'display:flex;gap:.6rem;align-items:flex-start;font-size:.78rem;color:var(--text-on-light-dim);margin:0 0 1rem;cursor:pointer';
+    label.innerHTML = '<input type="checkbox" id="lux2Consent" style="margin-top:.2rem"> <span>J’accepte que 221 LUXURY me recontacte au sujet de mon panier si ma commande n’est pas finalisée.</span>';
+    holder.insertAdjacentElement('beforebegin', label);
+    label.querySelector('input').addEventListener('change', syncCart);
+    ['custName', 'custPhone', 'custEmail'].forEach(function (id) { var el = document.getElementById(id); if (el) el.addEventListener('change', function () { if (document.getElementById('lux2Consent').checked) syncCart(); }); });
+  }
+
+  // ------------------------------------------------------------------ démarrage
+  function boot() {
+    addConsent();
+    fetch(API + 'config', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
+      if (!r || !r.ok) return;
+      config = r.data;
+      document.documentElement.dataset.lux221V2 = config.pending ? 'pending' : 'ready';
+      applyTheme(config.theme);
+      applyDelivery(config.delivery);
+      applySeo(config.seo);
+      mountSections();
+      decorateCards();
+      var pending = false;
+      new MutationObserver(function () {
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(function () { pending = false; decorateCards(); addConsent(); });
+      }).observe(document.body, { childList: true, subtree: true });
+    }).catch(function () {});
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, { once: true }); else boot();
+})();

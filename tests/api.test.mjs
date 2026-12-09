@@ -1,0 +1,286 @@
+// Tests automatiques du gestionnaire v2 : node --test tests/
+import { test, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { createFakeSupabase } from './fake-supabase.mjs';
+import * as auth from '../api/_lib/auth.js';
+import * as db from '../api/_lib/db.js';
+import { evaluatePromo, priceLines, computeCommission, canTransition, commissionStatusAfter } from '../api/_lib/pricing.js';
+import { sanitizeCustomHtml } from '../api/_lib/schema.js';
+import adminHandler, { buildOverview } from '../api/admin.js';
+import shopHandler from '../api/shop.js';
+
+const TEST_CODE = 'TEST0-CODE1-LOCAL-ONLY9';
+process.env.MANAGER_SESSION_SECRET = 'x'.repeat(48);
+process.env.MANAGER_ACCESS_CODE_HASH = auth.hashAccessCode(TEST_CODE);
+const realFetch = globalThis.fetch;
+let fake;
+
+function setup({ migrated = true, configured = true } = {}) {
+  fake = createFakeSupabase({ migrated });
+  globalThis.fetch = fake.fetch;
+  if (configured) { process.env.MANAGER_SUPABASE_EMAIL = 'owner@test.local'; process.env.MANAGER_SUPABASE_PASSWORD = 'test'; }
+  else { delete process.env.MANAGER_SUPABASE_EMAIL; delete process.env.MANAGER_SUPABASE_PASSWORD; }
+  db._resetForTests(); auth._resetMemoryForTests();
+  return fake;
+}
+
+async function call(handler, method, route, { body, cookie, ip = '10.0.0.1', origin } = {}) {
+  const req = Readable.from(body !== undefined ? [Buffer.from(JSON.stringify(body))] : []);
+  req.method = method;
+  req.url = `/api/x?route=${encodeURIComponent(route)}`;
+  req.headers = { host: 'preview.test', 'x-forwarded-for': ip, 'user-agent': 'Mozilla/5.0 (iPhone) Safari/605', ...(cookie ? { cookie } : {}), ...(origin ? { origin } : {}) };
+  const res = { statusCode: 200, headers: {}, body: '', setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, write(c) { this.body += c; }, end(c) { if (c) this.body += c; this.done = true; }, headersSent: false };
+  await handler(req, res);
+  let json = null; try { json = JSON.parse(res.body); } catch {}
+  return { status: res.statusCode, headers: res.headers, json, text: res.body };
+}
+const admin = (...a) => call(adminHandler, ...a);
+const shop = (...a) => call(shopHandler, ...a);
+async function login() {
+  const r = await admin('POST', 'auth/login', { body: { code: TEST_CODE } });
+  assert.equal(r.status, 200, r.text);
+  return r.headers['set-cookie'].split(';')[0];
+}
+
+beforeEach(() => setup());
+process.on('exit', () => { globalThis.fetch = realFetch; });
+
+// ------------------------------------------------------------------ accès par code
+test('code : bon code accepté, cookie HttpOnly/Secure/SameSite', async () => {
+  const r = await admin('POST', 'auth/login', { body: { code: TEST_CODE.toLowerCase() } });
+  assert.equal(r.status, 200);
+  const c = r.headers['set-cookie'];
+  assert.match(c, /HttpOnly/); assert.match(c, /Secure/); assert.match(c, /SameSite=Strict/); assert.match(c, /Max-Age=43200/);
+  assert.ok(!c.includes(TEST_CODE));
+  assert.equal(fake.db.mgr_admin_sessions.length, 1, 'session enregistrée');
+});
+
+test('code : mauvais code refusé puis verrouillage après 5 essais', async () => {
+  for (let i = 0; i < 5; i++) assert.equal((await admin('POST', 'auth/login', { body: { code: 'WRONG-CODE-123' } })).status, 401);
+  const locked = await admin('POST', 'auth/login', { body: { code: TEST_CODE } });
+  assert.equal(locked.status, 429, 'bloqué même avec le bon code pendant la fenêtre');
+  const other = await admin('POST', 'auth/login', { body: { code: TEST_CODE }, ip: '10.9.9.9' });
+  assert.equal(other.status, 200, 'une autre adresse IP n’est pas bloquée');
+  assert.ok(fake.db.mgr_login_attempts.filter(a => !a.success).length >= 5);
+});
+
+test('routes protégées sans session, session falsifiée refusée', async () => {
+  assert.equal((await admin('GET', 'overview')).status, 401);
+  const cookie = await login();
+  const forged = cookie.replace(/.$/, c => (c === 'A' ? 'B' : 'A'));
+  assert.equal((await admin('GET', 'details', { cookie: forged })).status, 401);
+  assert.equal((await admin('GET', 'details', { cookie })).status, 200);
+});
+
+test('session expirée refusée', async () => {
+  const { token } = auth.createSessionToken(-1);
+  assert.equal(auth.readSessionToken(token), null);
+  assert.equal((await admin('GET', 'details', { cookie: `${auth.COOKIE_NAME}=${token}` })).status, 401);
+});
+
+test('déconnexion : la session est révoquée côté serveur', async () => {
+  const cookie = await login();
+  assert.equal((await admin('POST', 'auth/logout', { cookie })).status, 200);
+  assert.equal((await admin('GET', 'details', { cookie })).status, 401);
+});
+
+test('déconnecter toutes les sessions', async () => {
+  const a = await login(); const b = await login();
+  await admin('POST', 'security/sessions', { cookie: a, body: { all: true, keepCurrent: true } });
+  assert.equal((await admin('GET', 'details', { cookie: a })).status, 200);
+  assert.equal((await admin('GET', 'details', { cookie: b })).status, 401);
+});
+
+test('renouvellement du code : ancien code invalide, nouveau valide', async () => {
+  const cookie = await login();
+  assert.equal((await admin('POST', 'security/rotate', { cookie, body: { currentCode: 'FAUX-CODE-000' } })).status, 401);
+  const r = await admin('POST', 'security/rotate', { cookie, body: { currentCode: TEST_CODE } });
+  assert.equal(r.status, 200);
+  const newCode = r.json.data.code;
+  assert.match(newCode, /^[A-Z2-9]{5}(-[A-Z2-9]{5}){3}$/);
+  assert.ok(!JSON.stringify(fake.db.mgr_settings).includes(newCode), 'jamais stocké en clair');
+  assert.equal((await admin('POST', 'auth/login', { body: { code: TEST_CODE }, ip: '10.2.2.2' })).status, 401);
+  assert.equal((await admin('POST', 'auth/login', { body: { code: newCode }, ip: '10.2.2.3' })).status, 200);
+});
+
+test('requête d’une autre origine refusée (CSRF)', async () => {
+  const cookie = await login();
+  const r = await admin('POST', 'labels', { cookie, origin: 'https://evil.example', body: { name: 'x', text: 'x' } });
+  assert.equal(r.status, 403);
+});
+
+test('sans base installée : connexion possible, sections signalées « BLOQUÉ » sans données fictives', async () => {
+  setup({ migrated: false, configured: false });
+  const cookie = await login();
+  const r = await admin('GET', 'overview', { cookie });
+  assert.equal(r.status, 503); assert.equal(r.json.code, 'SUPABASE_NOT_CONFIGURED');
+  setup({ migrated: false, configured: true });
+  const c2 = await login();
+  const r2 = await admin('GET', 'orders', { cookie: c2 });
+  assert.equal(r2.json.code, 'MIGRATION_PENDING');
+});
+
+// ------------------------------------------------------------------ calculs
+const PRODUCTS = [
+  { id: 'p1', slug: 'chaine', name: 'Chaîne', price: 45000, categories: ['chaines'], published: true, product_variants: [{ size: '50 cm', price: 50000 }] },
+  { id: 'p2', slug: 'bague', name: 'Bague', price: 20000, category: 'bagues', published: true, personalization: { enabled: true, tiers: [{ letters: 3, price: 25000 }] } }
+];
+test('prix recalculés côté serveur (variante, personnalisation, prix client ignoré)', () => {
+  const r = priceLines(PRODUCTS, [{ id: 'chaine', qty: 2, size: '50 cm', clientUnitPrice: 1 }, { id: 'bague', qty: 1, personalization: 'ABC' }, { id: 'inconnu', qty: 1 }]);
+  assert.equal(r.subtotal, 125000);
+  assert.ok(r.issues.some(i => i.reason === 'CLIENT_PRICE_MISMATCH'));
+  assert.ok(r.issues.some(i => i.reason === 'PRODUCT_NOT_FOUND'));
+});
+test('codes promo : expiration, limites, minimum, ciblage, plafond', () => {
+  const priced = priceLines(PRODUCTS, [{ id: 'chaine', qty: 1 }, { id: 'bague', qty: 1 }]);
+  const base = { is_active: true, discount_type: 'percent', discount_value: 10, product_ids: [], category_slugs: [] };
+  assert.equal(evaluatePromo(base, priced).discount, 6500);
+  assert.equal(evaluatePromo({ ...base, expires_at: '2020-01-01' }, priced).reason, 'EXPIRED');
+  assert.equal(evaluatePromo({ ...base, starts_at: '2999-01-01' }, priced).reason, 'NOT_STARTED');
+  assert.equal(evaluatePromo({ ...base, max_uses: 3 }, priced, { total: 3, byCustomer: 0 }).reason, 'MAX_USES');
+  assert.equal(evaluatePromo({ ...base, max_uses_per_customer: 1 }, priced, { total: 0, byCustomer: 1 }).reason, 'MAX_PER_CUSTOMER');
+  assert.equal(evaluatePromo({ ...base, min_order_amount: 100000 }, priced).reason, 'MIN_AMOUNT');
+  assert.equal(evaluatePromo({ ...base, category_slugs: ['bagues'] }, priced).discount, 2000);
+  assert.equal(evaluatePromo({ ...base, discount_type: 'fixed', discount_value: 999999 }, priced).discount, 65000, 'jamais plus que le panier');
+  assert.equal(evaluatePromo({ ...base, is_active: false }, priced).reason, 'INACTIVE');
+});
+test('commissions : calcul, annulation, pas de validation après remboursement', () => {
+  assert.deepEqual(computeCommission({ commission_type: 'percent', commission_value: 5 }, 65000, 6500).amount, 2925);
+  assert.equal(computeCommission({ commission_type: 'fixed', commission_value: 3000 }, 65000, 0).amount, 3000);
+  assert.equal(computeCommission({}, 65000, 0), null);
+  assert.equal(commissionStatusAfter({ status: 'cancelled' }, 'pending'), 'cancelled');
+  assert.equal(commissionStatusAfter({ status: 'completed', payment_status: 'refunded' }, 'validated'), 'cancelled');
+  assert.equal(commissionStatusAfter({ status: 'completed' }, 'pending'), 'validated');
+  assert.equal(commissionStatusAfter({ status: 'cancelled' }, 'paid'), 'paid');
+});
+test('transitions de statut de commande', () => {
+  assert.ok(canTransition('pending', 'confirmed')); assert.ok(!canTransition('completed', 'pending')); assert.ok(!canTransition('cancelled', 'confirmed'));
+});
+test('HTML personnalisé nettoyé', () => {
+  const out = sanitizeCustomHtml('<p onclick="x()">ok</p><script>alert(1)</script><a href="javascript:alert(1)">l</a><iframe src="//x"></iframe>');
+  assert.ok(!/script|onclick|javascript:|iframe/i.test(out)); assert.match(out, /<p>ok<\/p>/);
+});
+test('statistiques : agrégation réelle, aucune donnée inventée', () => {
+  const now = new Date('2026-12-09T12:00:00Z');
+  const o = buildOverview({ period: 'day', now, carts: 0, visits: [], orders: [], items: [] });
+  assert.equal(o.visits.today, 0); assert.equal(o.sales.conversionRate, null); assert.equal(o.topProducts.length, 0);
+  const data = buildOverview({ period: 'day', now, carts: 2,
+    visits: [{ day: '2026-12-09', visits: 40 }, { day: '2026-12-08', visits: 60 }, { day: '2026-11-15', visits: 50 }],
+    orders: [{ id: 'a', created_at: '2026-12-09T10:00:00Z', total: 10000, status: 'completed' }, { id: 'b', created_at: '2026-12-08T10:00:00Z', total: 5000, status: 'pending' }, { id: 'c', created_at: '2026-12-08T11:00:00Z', total: 9999, status: 'cancelled' }],
+    items: [{ order_id: 'a', product_id: 'p1', product_name: 'A', quantity: 3, line_total: 9000 }, { order_id: 'b', product_id: 'p2', product_name: 'B', quantity: 1, line_total: 5000 }, { order_id: 'c', product_id: 'p3', product_name: 'C', quantity: 9, line_total: 9999 }] });
+  assert.equal(data.visits.today, 40); assert.equal(data.visits.week, 100); assert.equal(data.visits.month, 100); assert.equal(data.visits.trend, 100);
+  assert.equal(data.sales.total, 3); assert.equal(data.sales.revenue, 10000); assert.equal(data.sales.pipeline, 15000);
+  assert.deepEqual(data.topProducts.map(t => t.name), ['A', 'B'], 'commande annulée exclue du classement');
+  assert.equal(data.series.orders.reduce((a, b) => a + b, 0), 2);
+});
+
+// ------------------------------------------------------------------ commandes de bout en bout (faux Supabase)
+function seedCatalog() {
+  const s = fake.db.stores[0].id;
+  fake.db.products.push({ id: 'aaaaaaaa-0000-0000-0000-000000000001', store_id: s, slug: 'chaine', name: 'Chaîne', price: 45000, published: true, categories: ['chaines'] });
+  fake.db.product_variants.push({ id: 'v1', product_id: 'aaaaaaaa-0000-0000-0000-000000000001', size: '50 cm', price: 50000 });
+}
+const ORDER = (extra = {}) => ({ idempotencyKey: 'o12345678abcd', orderNumber: '221-12345678', customer: { name: 'Awa Test', phone: '+221 77 000 00 00', address: 'Rue 1', city: 'Dakar' }, deliveryMode: 'dakar', lines: [{ id: 'chaine', qty: 2, size: '50 cm', unitPrice: 1 }], clientTotal: 3, test: true, ...extra });
+
+test('commande : enregistrée en base avec montants serveur, doublon ignoré', async () => {
+  seedCatalog();
+  const r = await shop('POST', 'order', { body: ORDER() });
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.json.data.total, 102000); // 2 × 50 000 + 2 000 livraison
+  assert.equal(fake.db.mgr_orders.length, 1);
+  assert.equal(fake.db.mgr_orders[0].price_check.issues[0].reason, 'CLIENT_PRICE_MISMATCH');
+  assert.equal(fake.db.mgr_order_items[0].unit_price, 50000);
+  const again = await shop('POST', 'order', { body: ORDER() });
+  assert.equal(again.json.data.duplicate, true);
+  assert.equal(fake.db.mgr_orders.length, 1, 'pas de commande dupliquée');
+});
+
+test('commande avec code ambassadeur : réduction + commission unique, annulation => commission annulée', async () => {
+  seedCatalog();
+  const s = fake.db.stores[0].id;
+  fake.db.mgr_promo_codes = [{ id: 'bbbbbbbb-0000-0000-0000-000000000001', store_id: s, code: 'AWA10', is_active: true, discount_type: 'percent', discount_value: 10, product_ids: [], category_slugs: [], min_order_amount: 0, commission_type: 'percent', commission_value: 5, beneficiary_name: 'Awa' }];
+  const r = await shop('POST', 'order', { body: ORDER({ promoCode: 'awa10' }) });
+  assert.equal(r.json.data.discount, 10000); assert.equal(r.json.data.total, 92000);
+  assert.equal(fake.db.mgr_commissions.length, 1); assert.equal(fake.db.mgr_commissions[0].amount, 4500);
+  const cookie = await login();
+  const id = fake.db.mgr_orders[0].id;
+  const up = await admin('PATCH', 'orders/' + id, { cookie, body: { status: 'cancelled' } });
+  assert.equal(up.status, 200, up.text);
+  assert.equal(fake.db.mgr_commissions[0].status, 'cancelled');
+  assert.ok(fake.db.mgr_order_events.some(e => e.to_status === 'cancelled'), 'historique enregistré');
+  const bad = await admin('PATCH', 'orders/' + id, { cookie, body: { status: 'confirmed' } });
+  assert.equal(bad.status, 409, 'une commande annulée ne peut pas être reconfirmée');
+});
+
+test('code promo expiré refusé côté serveur', async () => {
+  seedCatalog();
+  fake.db.mgr_promo_codes = [{ id: 'bbbbbbbb-0000-0000-0000-000000000002', store_id: fake.db.stores[0].id, code: 'OLD', is_active: true, discount_type: 'fixed', discount_value: 5000, expires_at: '2025-01-01T00:00:00Z', product_ids: [], category_slugs: [] }];
+  const v = await shop('POST', 'promo', { body: { code: 'OLD', lines: [{ id: 'chaine', qty: 1 }] } });
+  assert.equal(v.json.data.ok, false); assert.equal(v.json.data.reason, 'EXPIRED');
+  const r = await shop('POST', 'order', { body: ORDER({ promoCode: 'OLD' }) });
+  assert.equal(r.json.data.discount, 0);
+});
+
+test('statut d’envoi de l’e-mail suivi sans toucher au reste', async () => {
+  seedCatalog();
+  await shop('POST', 'order', { body: ORDER() });
+  await shop('POST', 'order-email', { body: { idempotencyKey: 'o12345678abcd', status: 'failed' } });
+  assert.equal(fake.db.mgr_orders[0].email_status, 'failed');
+  await shop('POST', 'order-email', { body: { idempotencyKey: 'o12345678abcd', status: 'sent' } });
+  assert.equal(fake.db.mgr_orders[0].email_status, 'failed', 'statut final non réécrit');
+});
+
+test('panier abandonné : sans consentement aucune coordonnée enregistrée', async () => {
+  seedCatalog();
+  await shop('POST', 'cart', { body: { cartKey: 'cabcdef1234567', lines: [{ id: 'chaine', qty: 1 }], consent: false, contact: { phone: '770000000' } } });
+  assert.equal(fake.db.mgr_abandoned_carts[0].customer_phone, null);
+  assert.equal(fake.db.mgr_abandoned_carts[0].estimated_total, 45000);
+  await shop('POST', 'cart', { body: { cartKey: 'cabcdef1234567', lines: [{ id: 'chaine', qty: 1 }], consent: true, contact: { phone: '770000000' } } });
+  assert.equal(fake.db.mgr_abandoned_carts.length, 1);
+  assert.equal(fake.db.mgr_abandoned_carts[0].customer_phone, '770000000');
+});
+
+test('sections : publication versionnée, seules les sections publiées et actives sont exposées', async () => {
+  const cookie = await login();
+  const c = await admin('POST', 'sections', { cookie, body: { template: 'custom', title: 'Bloc', custom_html: '<p>Hi</p><script>x</script>', settings: {}, placement: 'home_bottom', is_active: true } });
+  assert.equal(c.status, 200, c.text);
+  assert.ok(!c.json.data.custom_html.includes('script'));
+  let cfg = await shop('GET', 'config');
+  assert.equal(cfg.json.data.sections.length, 0, 'brouillon non publié invisible');
+  const p = await admin('POST', `sections/${c.json.data.id}/publish`, { cookie, body: {} });
+  assert.equal(p.json.data.version, 1);
+  cfg = await shop('GET', 'config');
+  assert.equal(cfg.json.data.sections.length, 1);
+  await admin('PATCH', 'sections/' + c.json.data.id, { cookie, body: { is_active: false } });
+  cfg = await shop('GET', 'config');
+  assert.equal(cfg.json.data.sections.length, 0, 'section masquée retirée');
+});
+
+test('personnalisation : couleurs site et gestionnaire indépendantes et persistantes', async () => {
+  const cookie = await login();
+  await admin('PUT', 'theme/public', { cookie, body: { tokens: { primary: '#123456' } } });
+  await admin('PUT', 'theme/manager', { cookie, body: { tokens: { primary: '#abcdef' } } });
+  const t = await admin('GET', 'theme', { cookie });
+  assert.equal(t.json.data.public.primary, '#123456'); assert.equal(t.json.data.manager.primary, '#abcdef');
+  assert.equal((await admin('PUT', 'theme/public', { cookie, body: { tokens: { primary: 'red;}' } } })).status, 400);
+  const cfg = await shop('GET', 'config');
+  assert.equal(cfg.json.data.theme.primary, '#123456');
+});
+
+test('catégorie utilisée par un produit : suppression bloquée', async () => {
+  seedCatalog();
+  const cookie = await login();
+  const c = await admin('POST', 'categories', { cookie, body: { name: 'Chaînes' } });
+  assert.equal(c.json.data.slug, 'chaines');
+  const d = await admin('DELETE', 'categories/' + c.json.data.id, { cookie });
+  assert.equal(d.status, 409); assert.equal(d.json.code, 'CATEGORY_IN_USE');
+});
+
+test('journal d’activité alimenté', async () => {
+  const cookie = await login();
+  await admin('POST', 'labels', { cookie, body: { name: 'Nouveau', text: 'Nouveau' } });
+  const log = await admin('GET', 'activity', { cookie });
+  assert.ok(log.json.data.some(l => l.action === 'labels.create'));
+  assert.ok(log.json.data.some(l => l.action === 'security.login'));
+});

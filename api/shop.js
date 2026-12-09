@@ -1,0 +1,271 @@
+// 221 LUXURY — API publique du site (/api/shop/*) : configuration, visites, codes promo, commandes, paniers.
+// Les montants sont recalculés ici à partir du catalogue enregistré : le navigateur n'est jamais cru sur parole.
+import crypto from 'node:crypto';
+import { HttpError, send, sendError, readJson, clientIp, routeOf, requireSameOrigin } from './_lib/http.js';
+import * as db from './_lib/db.js';
+import { priceLines, evaluatePromo, computeCommission, orderTotals, DEFAULT_DELIVERY_MODES, round } from './_lib/pricing.js';
+
+const q = db.q;
+const sha = v => crypto.createHash('sha256').update(String(v)).digest('hex');
+const hits = new Map();
+
+function throttle(req, bucket, max, windowMs) {
+  const key = bucket + ':' + clientIp(req);
+  const now = Date.now();
+  const list = (hits.get(key) || []).filter(t => t > now - windowMs);
+  if (list.length >= max) throw new HttpError(429, 'RATE_LIMITED', 'Trop de requêtes, réessayez dans un instant.');
+  list.push(now);
+  hits.set(key, list);
+  if (hits.size > 5000) hits.clear();
+}
+
+const cleanText = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+const normPhone = p => String(p || '').replace(/[^\d+]/g, '');
+
+async function settings(storeId, key, fallback) {
+  try {
+    const rows = await db.rest(`mgr_settings?select=value&store_id=eq.${storeId}&key=eq.${q(key)}&limit=1`);
+    return rows?.[0]?.value ?? fallback;
+  } catch (e) { if (e.code === 'MIGRATION_PENDING') return fallback; throw e; }
+}
+
+async function deliveryModes(storeId) {
+  const s = await settings(storeId, 'shipping', null);
+  if (!s) return DEFAULT_DELIVERY_MODES;
+  const m = {};
+  for (const k of Object.keys(DEFAULT_DELIVERY_MODES)) {
+    m[k] = { label: s[`${k}_label`] || DEFAULT_DELIVERY_MODES[k].label, price: s[`${k}_price`] != null ? Number(s[`${k}_price`]) : DEFAULT_DELIVERY_MODES[k].price };
+  }
+  return m;
+}
+
+function sanitizeLines(lines) {
+  if (!Array.isArray(lines) || !lines.length) throw new HttpError(400, 'EMPTY_CART', 'Votre panier est vide.');
+  if (lines.length > 50) throw new HttpError(400, 'CART_TOO_LARGE', 'Panier trop volumineux.');
+  return lines.map(l => ({
+    id: cleanText(l.id, 160), qty: l.qty, size: l.size ? cleanText(l.size, 60) : null, color: l.color ? cleanText(l.color, 60) : null,
+    personalization: l.personalization ? cleanText(l.personalization, 80) : null,
+    clientUnitPrice: l.unitPrice != null ? Number(l.unitPrice) : null, image: l.image && /^https:\/\//.test(l.image) ? String(l.image).slice(0, 600) : null
+  }));
+}
+
+async function loadProducts(storeId, lines) {
+  const slugs = [...new Set(lines.map(l => l.id))].filter(Boolean);
+  if (!slugs.length) return [];
+  const list = slugs.map(s => `"${s.replace(/"/g, '')}"`).join(',');
+  return db.rest(`products?select=id,slug,name,price,old_price,stock,category,categories,published,personalization,product_variants(size,price,stock),product_images(storage_path,is_cover,sort_order)&store_id=eq.${storeId}&slug=in.(${q(list)})`);
+}
+
+async function findPromo(storeId, code) {
+  const c = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{3,32}$/.test(c)) return null;
+  const rows = await db.rest(`mgr_promo_codes?select=*&store_id=eq.${storeId}&code=eq.${q(c)}&limit=1`);
+  return rows?.[0] || null;
+}
+
+async function promoUsage(promo, customerKey) {
+  const total = (await db.rest(`mgr_promo_redemptions?select=id&promo_id=eq.${promo.id}&limit=1`, { count: true })).count || 0;
+  const byCustomer = customerKey ? (await db.rest(`mgr_promo_redemptions?select=id&promo_id=eq.${promo.id}&customer_key=eq.${customerKey}&limit=1`, { count: true })).count || 0 : 0;
+  return { total, byCustomer };
+}
+
+// ------------------------------------------------------------ GET /api/shop/config
+async function config() {
+  const s = await db.store();
+  const out = { theme: null, sections: [], labels: {}, categories: [], delivery: await deliveryModes(s.id), seo: null };
+  try {
+    const [theme, sections, labels, links, cats, seo] = await Promise.all([
+      db.rest(`mgr_theme?select=tokens&store_id=eq.${s.id}&scope=eq.public&limit=1`),
+      db.rest(`mgr_sections?select=id,template,placement,position,version&store_id=eq.${s.id}&is_active=eq.true&is_published=eq.true&order=placement.asc,position.asc`),
+      db.rest(`mgr_labels?select=id,text,bg_color,fg_color,style,sort_order&store_id=eq.${s.id}&is_active=eq.true&order=sort_order.asc`),
+      db.rest(`mgr_product_labels?select=label_id,products(slug)&store_id=eq.${s.id}`),
+      db.rest(`mgr_categories?select=slug,name,description,image_url,sort_order&store_id=eq.${s.id}&is_active=eq.true&order=sort_order.asc`),
+      settings(s.id, 'seo', null)
+    ]);
+    out.theme = theme[0]?.tokens || null;
+    out.seo = seo;
+    out.categories = cats;
+    const labelById = new Map(labels.map(l => [l.id, l]));
+    for (const link of links) {
+      const l = labelById.get(link.label_id); const slug = link.products?.slug;
+      if (l && slug) (out.labels[slug] ||= []).push({ text: l.text, bg: l.bg_color, fg: l.fg_color, style: l.style, order: l.sort_order });
+    }
+    if (sections.length) {
+      const versions = await db.rest(`mgr_section_versions?select=section_id,version,snapshot&section_id=in.(${sections.map(x => x.id).join(',')})`);
+      const snap = new Map(versions.map(v => [`${v.section_id}:${v.version}`, v.snapshot]));
+      out.sections = sections.map(x => ({ id: x.id, placement: x.placement, position: x.position, ...(snap.get(`${x.id}:${x.version}`) || {}) })).filter(x => x.template);
+      const productSlugs = new Set();
+      for (const x of out.sections) for (const id of (x.settings?.product_slugs || [])) productSlugs.add(id);
+      if (productSlugs.size) {
+        const prods = await loadProducts(s.id, [...productSlugs].map(id => ({ id })));
+        out.products = Object.fromEntries(prods.filter(p => p.published !== false).map(p => {
+          const img = (p.product_images || []).sort((a, b) => (b.is_cover - a.is_cover) || a.sort_order - b.sort_order)[0];
+          return [p.slug, { slug: p.slug, name: p.name, price: p.price, old_price: p.old_price, image: img ? db.publicUrl(img.storage_path) : null }];
+        }));
+      }
+    }
+  } catch (e) { if (e.code !== 'MIGRATION_PENDING') throw e; out.pending = true; }
+  return out;
+}
+
+// ------------------------------------------------------------ POST /api/shop/visit
+async function visit(req, body) {
+  throttle(req, 'visit', 30, 60_000);
+  const s = await db.store();
+  const day = new Date().toISOString().slice(0, 10);
+  const rows = await db.rest(`mgr_visits_daily?select=visits,unique_visitors&store_id=eq.${s.id}&day=eq.${day}`);
+  const cur = rows[0] || { visits: 0, unique_visitors: 0 };
+  await db.rest('mgr_visits_daily?on_conflict=store_id,day', { method: 'POST', prefer: 'resolution=merge-duplicates', body: { store_id: s.id, day, visits: cur.visits + 1, unique_visitors: cur.unique_visitors + (body.firstToday ? 1 : 0) } });
+  return { ok: true };
+}
+
+// ------------------------------------------------------------ POST /api/shop/promo
+async function promo(req, body) {
+  throttle(req, 'promo', 20, 60_000);
+  const s = await db.store();
+  const p = await findPromo(s.id, body.code);
+  const lines = sanitizeLines(body.lines);
+  const products = await loadProducts(s.id, lines);
+  const priced = priceLines(products, lines);
+  const customerKey = body.phone ? sha(normPhone(body.phone)) : null;
+  const usage = p ? await promoUsage(p, customerKey) : undefined;
+  const result = evaluatePromo(p, priced, usage);
+  return { ...result, code: p?.code || null, subtotal: priced.subtotal };
+}
+
+// ------------------------------------------------------------ POST /api/shop/order
+async function order(req, body) {
+  throttle(req, 'order', 8, 60_000);
+  const s = await db.store();
+  const key = cleanText(body.idempotencyKey, 80);
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(key)) throw new HttpError(400, 'VALIDATION', 'Identifiant de commande invalide.');
+  const existing = await db.rest(`mgr_orders?select=id,order_number,total&store_id=eq.${s.id}&idempotency_key=eq.${q(key)}&limit=1`);
+  if (existing.length) return { duplicate: true, ...existing[0] }; // double envoi : rien n'est recréé
+
+  const c = body.customer || {};
+  const customer = { name: cleanText(c.name, 120), phone: cleanText(c.phone, 40), email: cleanText(c.email, 160) || null, address: cleanText(c.address, 300), city: cleanText(c.city, 120), note: cleanText(c.note, 1000) || null };
+  if (customer.name.length < 2 || normPhone(customer.phone).length < 7) throw new HttpError(400, 'VALIDATION', 'Nom et téléphone obligatoires.');
+  const modes = await deliveryModes(s.id);
+  const mode = modes[body.deliveryMode];
+  if (!mode) throw new HttpError(400, 'VALIDATION', 'Mode de livraison invalide.');
+
+  const lines = sanitizeLines(body.lines);
+  const products = await loadProducts(s.id, lines);
+  const priced = priceLines(products, lines);
+  if (!priced.priced.length) throw new HttpError(400, 'NO_VALID_ITEM', 'Aucun article valide dans la commande.');
+
+  const customerKey = sha(normPhone(customer.phone));
+  let promoRow = null, discount = 0, promoNote = null;
+  if (body.promoCode) {
+    promoRow = await findPromo(s.id, body.promoCode);
+    const ev = evaluatePromo(promoRow, priced, promoRow ? await promoUsage(promoRow, customerKey) : undefined);
+    if (ev.ok) discount = ev.discount; else { promoNote = ev.reason; promoRow = null; }
+  }
+  const totals = orderTotals({ subtotal: priced.subtotal, shipping: mode.price, discount });
+  const clientNumber = cleanText(body.orderNumber, 40);
+  const orderNumber = /^221-\d{6,12}$/.test(clientNumber) ? clientNumber : `221-${Date.now().toString().slice(-8)}`;
+  const isTest = body.test === true && process.env.VERCEL_ENV !== 'production';
+
+  let created;
+  try {
+    [created] = await db.rest('mgr_orders', {
+      method: 'POST', prefer: 'return=representation', body: {
+        store_id: s.id, order_number: orderNumber, idempotency_key: key, customer_name: customer.name, customer_phone: customer.phone,
+        customer_email: customer.email, delivery_address: customer.address, delivery_city: customer.city, delivery_mode: body.deliveryMode,
+        delivery_label: mode.label, note: customer.note, subtotal: totals.subtotal, shipping_fee: totals.shipping, discount_amount: totals.discount,
+        total: totals.total, promo_code: promoRow?.code || null, is_test: isTest,
+        price_check: { issues: priced.issues, promoRejected: promoNote, clientTotal: body.clientTotal != null ? round(body.clientTotal) : null }
+      }
+    });
+  } catch (e) {
+    if (e.code === 'DUPLICATE') {
+      const again = await db.rest(`mgr_orders?select=id,order_number,total&store_id=eq.${s.id}&idempotency_key=eq.${q(key)}&limit=1`);
+      if (again.length) return { duplicate: true, ...again[0] };
+    }
+    throw e;
+  }
+  await db.rest('mgr_order_items', {
+    method: 'POST', body: priced.priced.map(l => {
+      const img = (l.product.product_images || []).sort((a, b) => (b.is_cover - a.is_cover) || a.sort_order - b.sort_order)[0];
+      return {
+        order_id: created.id, store_id: s.id, product_id: l.productId, product_slug: l.slug, product_name: l.name,
+        image_url: img ? db.publicUrl(img.storage_path) : null, variant_label: [l.color, l.size, l.personalization && `Perso : ${l.personalization}`].filter(Boolean).join(' · ') || null,
+        color: l.color, size: l.size, personalization: l.personalization, quantity: l.qty, unit_price: l.unit, line_total: l.total
+      };
+    })
+  });
+  await db.rest('mgr_order_events', { method: 'POST', body: { order_id: created.id, store_id: s.id, to_status: 'pending', description: 'Commande reçue depuis le site.' } });
+  if (promoRow && discount > 0) {
+    await db.rest('mgr_promo_redemptions', { method: 'POST', body: { store_id: s.id, promo_id: promoRow.id, order_id: created.id, customer_key: customerKey, discount_amount: discount } });
+    const com = computeCommission(promoRow, totals.subtotal, discount);
+    if (com) await db.rest('mgr_commissions', { method: 'POST', body: { store_id: s.id, promo_id: promoRow.id, order_id: created.id, beneficiary_name: promoRow.beneficiary_name, ...com } });
+  }
+  if (body.cartKey) {
+    db.rest(`mgr_abandoned_carts?store_id=eq.${s.id}&cart_key=eq.${q(cleanText(body.cartKey, 80))}`, { method: 'PATCH', body: { recovery_status: 'converted', converted_order_id: created.id } }).catch(() => {});
+  }
+  db.rest('mgr_activity_log', { method: 'POST', body: { store_id: s.id, actor: 'site', action: 'orders.create', entity: 'orders', entity_id: created.id, description: `Nouvelle commande ${orderNumber} (${totals.total.toLocaleString('fr-FR')} FCFA).` } }).catch(() => {});
+  return { id: created.id, order_number: orderNumber, ...totals, priceIssues: priced.issues.length };
+}
+
+// ------------------------------------------------------------ POST /api/shop/order-email
+async function orderEmail(req, body) {
+  throttle(req, 'order-email', 10, 60_000);
+  const s = await db.store();
+  const status = ['sent', 'failed'].includes(body.status) ? body.status : null;
+  const key = cleanText(body.idempotencyKey, 80);
+  if (!status || !key) throw new HttpError(400, 'VALIDATION', 'Paramètres invalides.');
+  // Seul le statut d'envoi peut être modifié, uniquement depuis « queued ».
+  await db.rest(`mgr_orders?store_id=eq.${s.id}&idempotency_key=eq.${q(key)}&email_status=eq.queued`, { method: 'PATCH', body: { email_status: status } });
+  return { ok: true };
+}
+
+// ------------------------------------------------------------ POST /api/shop/cart
+async function cart(req, body) {
+  throttle(req, 'cart', 20, 60_000);
+  const s = await db.store();
+  const key = cleanText(body.cartKey, 80);
+  if (!/^[A-Za-z0-9_-]{12,80}$/.test(key)) throw new HttpError(400, 'VALIDATION', 'Panier invalide.');
+  const lines = Array.isArray(body.lines) ? sanitizeLines(body.lines) : [];
+  let estimated = 0, items = [];
+  if (lines.length) {
+    const priced = priceLines(await loadProducts(s.id, lines), lines);
+    estimated = priced.subtotal;
+    items = priced.priced.map(l => ({ slug: l.slug, name: l.name, qty: l.qty, unit: l.unit, color: l.color, size: l.size }));
+  }
+  const consent = body.consent === true;
+  const c = consent ? (body.contact || {}) : {};
+  const row = {
+    store_id: s.id, cart_key: key, items, estimated_total: estimated, last_activity_at: new Date().toISOString(), contact_consent: consent,
+    customer_name: consent ? cleanText(c.name, 120) || null : null, customer_phone: consent ? cleanText(c.phone, 40) || null : null, customer_email: consent ? cleanText(c.email, 160) || null : null
+  };
+  if (!items.length) {
+    await db.rest(`mgr_abandoned_carts?store_id=eq.${s.id}&cart_key=eq.${q(key)}&recovery_status=eq.open`, { method: 'DELETE' });
+    return { ok: true, cleared: true };
+  }
+  await db.rest('mgr_abandoned_carts?on_conflict=store_id,cart_key', { method: 'POST', prefer: 'resolution=merge-duplicates', body: row });
+  return { ok: true };
+}
+
+export default async function handler(req, res) {
+  try {
+    const { parts } = routeOf(req);
+    const [a] = parts;
+    if (a === 'config' && req.method === 'GET') {
+      const data = await config();
+      return send(res, 200, { ok: true, data }, { 'Cache-Control': 'public, max-age=0, s-maxage=30, stale-while-revalidate=120' });
+    }
+    if (req.method !== 'POST') throw new HttpError(405, 'METHOD', 'Méthode non autorisée.');
+    requireSameOrigin(req);
+    const body = await readJson(req, 200_000);
+    let out;
+    if (a === 'visit') out = await visit(req, body);
+    else if (a === 'promo') out = await promo(req, body);
+    else if (a === 'order') out = await order(req, body);
+    else if (a === 'order-email') out = await orderEmail(req, body);
+    else if (a === 'cart') out = await cart(req, body);
+    else throw new HttpError(404, 'NOT_FOUND', 'Route inconnue.');
+    send(res, 200, { ok: true, data: out });
+  } catch (err) {
+    sendError(res, err);
+  }
+}

@@ -1,0 +1,4 @@
+# Fichiers de développement non publiés sur Vercel
+tests/
+docs/
+supabase/
