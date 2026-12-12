@@ -483,9 +483,10 @@ test('mise en page : validation (section inconnue, lien dangereux, artiste non v
   const ok = await admin('PUT', 'site/layout', { cookie, body: { value: { blocks: [art] } } });
   assert.equal(ok.status, 200, ok.text);
   const b = ok.json.data.draft.blocks;
-  assert.equal(b.length, 12, 'toutes les sections intégrées sont conservées');
-  assert.equal(b.find(x => x.id === 'collections').visible, false, 'section absente => conservée, masquée');
-  assert.equal(b[0].content.artists[0].name, 'Artiste test');
+  assert.equal(b.length, 14, 'toutes les sections intégrées sont conservées');
+  assert.equal(b.find(x => x.id === 'collections').visible, true, 'section absente => remise à sa place, visibilité par défaut');
+  assert.deepEqual(b.map(x => x.id).slice(-3), ['reseau', 'newsletter', 'livraison']);
+  assert.equal(b.find(x => x.id === 'pourquoi').content.artists[0].name, 'Artiste test');
 });
 
 test('polices : catalogue fermé, zones indépendantes, variables et polices de secours', async () => {

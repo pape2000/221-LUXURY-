@@ -99,3 +99,24 @@ Règles : désactiver une section ne supprime rien ; la suppression définitive 
 
 ### Tests ajoutés
 `tests/api.test.mjs` (documents du site, validation, aperçu réservé), `tests/site.smoke.mjs` (vrais clics : sections, artistes, livraison, polices, détails du site web, aperçu, publication, persistance, téléphone), `tests/checkout.smoke.mjs` (bouton « Confirmer la commande »).
+
+## Finitions et nouvelles rubriques (v4)
+
+Aucune nouvelle table, aucune migration : deux nouveaux documents `mgr_settings` (`site.selection`, `site.community`, avec brouillon, version publiée et version précédente comme les autres).
+
+### Site public (ordre par défaut)
+hero · bandeau · collections · nouveautés · populaires · promo · (meilleures ventes, masquée) · **maison (vidéo)** · **Sélection** · artistes Instagram · Pourquoi nous choisir ? · **Notre communauté** · newsletter · **bandeau d'icônes (dernière section)**.
+- **Bandeau d'icônes** (`livraison`) : 1 à 6 éléments icône fine + titre + description, fond clair, 4 colonnes → 2 sur téléphone. Icônes choisies dans une liste fermée (`ICONS`, api/_lib/site.js).
+- **Sélection** (`vitrine`) : grandes cartes photo 4:5 (jamais déformées), nom, date, note et nombre d'évaluations *uniquement s'ils sont renseignés*, commentaire, fiche produit (photo principale, nom, prix, description courte) lue **dans le catalogue à chaque affichage** (`resolveSelection`, api/shop.js). Produit supprimé ou masqué → fiche non affichée.
+- **Notre communauté** (`reseau`) : mosaïque sans trou (règle de répartition selon le nombre de photos), lien Instagram validé côté serveur (`https://instagram.com/<compte>` ou `@compte` converti), nouvel onglet, `rel="noopener noreferrer"`.
+- Une section sans contenu actif n'est **pas rendue du tout** (classe `lux-off`, aucune marge ni titre).
+
+### Gestionnaire
+- **Produits › Sections › Sélection / Communauté** (`#/products/selection`, `#/products/community`) : ajouter, modifier, activer/désactiver, supprimer, réordonner (glisser ou flèches), « Sélectionner un produit » (recherche dans le catalogue visible), remplacer/retirer le produit, aperçu réel avant enregistrement, brouillon → publier.
+- **Sections › Page d'accueil** : cartes avec vignette (contenu, photos, icônes et couleurs réelles), position, état, actions **Modifier · Aperçu · Personnaliser · Désactiver · Supprimer**, glisser-déposer.
+  - *Aperçu* et *Personnaliser* chargent la vraie page en aperçu isolé (`/?apercu=1&seul=<section>`, session administrateur obligatoire) et la mettent à jour en direct par `postMessage` (même origine vérifiée) sans rien enregistrer.
+  - *Personnaliser* : police et taille du titre, police et taille de la description (indépendantes), épaisseurs, espacement des lettres, espacement vertical, alignement, couleurs (titre, sur-titre, texte, fond). « Annuler les changements » revient à l'état enregistré ; « Apparence d'origine » efface la personnalisation. Stocké dans `blocks[].style`, validé par `cleanStyle`.
+  - *Supprimer* une section intégrée = la retirer de la page (textes et apparence effacés, confirmation saisie), restaurable depuis la bibliothèque ou « Remettre sur la page ». Une section personnalisée est supprimée définitivement (confirmation saisie).
+
+### Tests ajoutés
+`tests/features.smoke.mjs` (40 vérifications, vrais clics) : section absente sans publication, association d'un vrai produit, fiche suivant le catalogue après renommage et changement de prix, modification et désactivation, Instagram invalide refusé et `@compte` converti, vignettes, aperçu isolé, personnalisation en direct + annulation + publication limitée à la section, glisser-déposer, suppression/remise, persistance après actualisation, téléphone sans débordement.

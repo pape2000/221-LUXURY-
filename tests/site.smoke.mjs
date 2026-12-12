@@ -32,25 +32,25 @@ try {
   let o = await order(page);
   check('accueil : ordre d’origine, « Pourquoi nous choisir ? » masquée sans artiste, livraison en dernier', o[0] === 'hero' && !o.includes('pourquoi') && o.at(-1) === 'livraison' && !o.includes('selection'), o.join(' '));
   check('accueil : sections noires et blanches alternées', await page.evaluate(() => getComputedStyle(document.querySelector('#home-nouveautes')).backgroundColor === 'rgb(11, 11, 11)' && getComputedStyle(document.querySelector('#home-collections')).backgroundColor === 'rgb(255, 255, 255)'));
-  check('livraison : modes réels de la rubrique Livraison affichés', await page.locator('#luxDeliveryModes .lux-mode').count() === 3);
+  check('livraison : 4 icônes, titres et descriptions, fond clair, aucun tableau', await page.locator('#luxAssureList .lux-assure-item svg').count() === 4 && await page.evaluate(() => getComputedStyle(document.querySelector('#home-livraison')).backgroundColor === 'rgb(245, 245, 243)' && !document.querySelector('#home-livraison table')));
 
   // ---------- gestionnaire : connexion
   await page.goto(`${BASE}/gestionnaire-v2`); await page.waitForSelector('#code');
   await page.fill('#code', CODE); await page.click('button[type=submit]'); await page.waitForSelector('.sidebar');
 
   // ---------- Sections › Page d'accueil
-  await page.click('.nav a[data-page=sections]'); await page.waitForSelector('.blk-row');
-  check('Sections : page d’accueil listée (12 sections, dont les nouvelles)', await page.locator('.blk-row').count() === 12 && (await page.textContent('#sb')).includes('Pourquoi nous choisir ?') && (await page.textContent('#sb')).includes('Livraison — votre satisfaction'));
-  check('Sections : « Pourquoi nous choisir ? » signalée à compléter', (await page.textContent('.blk-row[data-id=pourquoi]')).includes('aucun artiste actif'));
+  await page.click('.nav a[data-page=sections]'); await page.waitForSelector('.sec-card');
+  check('Sections : page d’accueil listée (14 sections, dont les nouvelles)', await page.locator('.sec-card').count() === 14 && (await page.textContent('#sb')).includes('Pourquoi nous choisir ?') && (await page.textContent('#sb')).includes('Livraison, assistance'));
+  check('Sections : « Pourquoi nous choisir ? » signalée à compléter', (await page.textContent('.sec-card[data-id=pourquoi]')).includes('Aucun artiste actif'));
   // désactiver les artistes (communauté)
-  await page.click('.blk-row[data-id=communaute] [data-tg]'); await page.waitForSelector('text=désactivée (brouillon)');
-  check('désactivation : section déplacée dans « Désactivées », brouillon modifié', (await page.textContent('.blk-row[data-id=communaute]')).includes('Désactivée') && await page.locator('.draftbar.dirty').count() === 1);
+  await page.click('.sec-card[data-id=communaute] [data-act=toggle]'); await page.waitForSelector('text=désactivée (brouillon)');
+  check('désactivation : section déplacée dans « Désactivées », brouillon modifié', (await page.textContent('.sec-card[data-id=communaute]')).includes('Désactivée') && await page.locator('.draftbar.dirty').count() === 1);
   // monter « Nouveautés » au-dessus de « Collections »
-  await page.click('.blk-row[data-id=nouveautes] [data-mv="-1"]'); await page.waitForSelector('text=Ordre enregistré');
-  const rows = await page.$$eval('.blk-list', lists => [...lists[0].querySelectorAll('.blk-row')].map(e => e.dataset.id));
+  await page.click('.sec-card[data-id=nouveautes] [data-mv="-1"]'); await page.waitForSelector('text=Ordre enregistré');
+  const rows = await page.$$eval('#secOn .sec-card', els => els.map(e => e.dataset.id));
   check('ordre modifié', rows.indexOf('nouveautes') < rows.indexOf('collections'), rows.join(' '));
   // artiste
-  await page.click('.blk-row[data-id=pourquoi] [data-ed]'); await page.waitForSelector('#bxArtists [data-add]');
+  await page.click('.sec-card[data-id=pourquoi] [data-act=edit]'); await page.waitForSelector('#bxArtists [data-add]');
   await page.click('#bxArtists [data-add]');
   const card = page.locator('.artist-card').first();
   await card.locator('[data-k=name]').fill('Artiste Démo (TEST)');
@@ -66,15 +66,15 @@ try {
   check('artiste non validé refusé (photos et informations à valider par la boutique)', /validées par vous/.test(await page.textContent('body')));
   await card.locator('[data-k=validated]').check();
   await page.click('#bsave');
-  const ready = await page.waitForFunction(() => { const r = document.querySelector('.blk-row[data-id=pourquoi]'); return r && !document.querySelector('#drawer') && !r.textContent.includes('aucun artiste actif'); }, null, { timeout: 8000 }).then(() => true, () => false);
+  const ready = await page.waitForFunction(() => { const r = document.querySelector('.sec-card[data-id=pourquoi]'); return r && !document.querySelector('#drawer') && !r.textContent.includes('Aucun artiste actif'); }, null, { timeout: 8000 }).then(() => true, () => false);
   check('artiste enregistré : section prête', ready);
   // livraison
-  await page.click('.blk-row[data-id=livraison] [data-ed]'); await page.waitForSelector('#bf [name=heading]');
+  await page.click('.sec-card[data-id=livraison] [data-act=edit]'); await page.waitForSelector('#bf [name=heading]');
   await page.fill('#bf [name=heading]', 'Livraison soignée (TEST)');
   await page.click('#bxItems [data-add]');
   await page.locator('#bxItems .item-row').last().locator('[data-k=title]').fill('Zones (TEST)');
   await page.locator('#bxItems .item-row').last().locator('[data-k=text]').fill('Dakar et banlieue.');
-  await page.click('#bsave'); await page.waitForSelector('.blk-row');
+  await page.click('#bsave'); await page.waitForSelector('.sec-card');
   // le brouillon n'est pas visible sur le site public
   const pub = await ctx.newPage(); await pub.goto(`${BASE}/#/`); await waitSite(pub);
   o = await order(pub);
@@ -136,14 +136,14 @@ try {
 
   // ---------- réactivation : la section revient avec ses informations
   await page.goto(`${BASE}/gestionnaire-v2#/sections/library`); await page.waitForSelector('[data-react=communaute]');
-  await page.click('[data-react=communaute]'); await page.waitForSelector('.blk-row');
+  await page.click('[data-react=communaute]'); await page.waitForSelector('.sec-card');
   await page.click('[data-db=publish]'); await confirmYes(page); await page.waitForSelector('text=Publié : le site public est à jour.');
   await page.goto(`${BASE}/#/`); await waitSite(page);
   check('réactivation : la section des artistes réapparaît', (await order(page)).includes('communaute'));
   // version précédente
   await page.goto(`${BASE}/gestionnaire-v2#/sections`); await page.waitForSelector('[data-db=revert]');
   await page.click('[data-db=revert]'); await confirmYes(page); await page.waitForSelector('text=Version précédente restaurée');
-  check('version précédente remise dans le brouillon', (await page.textContent('.blk-row[data-id=communaute]')).includes('Désactivée'));
+  check('version précédente remise dans le brouillon', (await page.textContent('.sec-card[data-id=communaute]')).includes('Désactivée'));
   await page.click('[data-db=discard]'); await confirmYes(page); await page.waitForSelector('text=Modifications annulées');
   await ctx.close();
 
@@ -161,7 +161,7 @@ try {
   await mp.goto(`${BASE}/gestionnaire-v2`); await mp.waitForSelector('#code'); await mp.fill('#code', CODE); await mp.click('button[type=submit]'); await mp.waitForSelector('.sidebar');
   for (const h of ['sections', 'sections/library', 'theme/fonts', 'details/site']) {
     await mp.goto(`${BASE}/gestionnaire-v2#/${h}`);
-    await mp.waitForSelector({ sections: '.blk-row', 'sections/library': '.lib', 'theme/fonts': '.font-row', 'details/site': '#idf' }[h]); await mp.waitForTimeout(400);
+    await mp.waitForSelector({ sections: '.sec-card', 'sections/library': '.lib', 'theme/fonts': '.font-row', 'details/site': '#idf' }[h]); await mp.waitForTimeout(400);
     const o2 = await mp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     check(`[téléphone] gestionnaire #/${h} : aucun débordement`, o2 <= 1, `${o2}px`);
     await mp.screenshot({ path: `/tmp/mgr-mobile-${h.replace('/', '-')}.png`, fullPage: true });

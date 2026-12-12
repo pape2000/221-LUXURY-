@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { HttpError, send, sendError, readJson, clientIp, routeOf, requireSameOrigin, parseCookies } from './_lib/http.js';
 import * as db from './_lib/db.js';
 import * as auth from './_lib/auth.js';
-import { resolveTypography, defaultLayout } from './_lib/site.js';
+import { resolveTypography, defaultLayout, ICONS, layoutFonts, googleCssUrl, fontStack } from './_lib/site.js';
 import { priceLines, evaluatePromo, computeCommission, orderTotals, round } from './_lib/pricing.js';
 import { resolveModes, activeModeMap } from './_lib/delivery.js';
 
@@ -84,14 +84,40 @@ async function previewAllowed(req) {
 }
 
 async function siteDocs(storeId, preview) {
-  const names = ['layout', 'typography', 'identity'];
+  const names = ['layout', 'typography', 'identity', 'selection', 'community'];
   const keys = names.flatMap(n => preview ? [`site.${n}`, `site.${n}.draft`] : [`site.${n}`]);
   let rows = [];
   try { rows = await db.rest(`mgr_settings?select=key,value&store_id=eq.${storeId}&key=in.(${keys.join(',')})`); }
   catch (e) { if (e.code !== 'MIGRATION_PENDING') throw e; }
   const by = Object.fromEntries(rows.map(r => [r.key, r.value]));
   const pick = n => (preview && by[`site.${n}.draft`]) || by[`site.${n}`] || null;
-  return { layout: pick('layout') || defaultLayout(), typography: resolveTypography(pick('typography')), identity: pick('identity'), preview: !!preview };
+  const layout = pick('layout') || defaultLayout();
+  // Polices propres à certaines sections + piles de secours.
+  const blockFonts = layoutFonts(layout);
+  const fonts = { css: googleCssUrl(blockFonts), stacks: Object.fromEntries(blockFonts.map(id => [id, fontStack(id)])) };
+  // Icônes réellement utilisées.
+  const icons = {};
+  for (const b of layout.blocks || []) for (const it of b.content?.items || []) if (it?.icon && ICONS[it.icon]) icons[it.icon] = ICONS[it.icon][1];
+  const selection = await resolveSelection(storeId, pick('selection'));
+  const community = { items: (pick('community')?.items || []).filter(x => x.active && x.photo) };
+  return { layout, typography: resolveTypography(pick('typography')), identity: pick('identity'), selection, community, fonts, icons, preview: !!preview };
+}
+// Produits associés aux publications : nom, prix, image et informations ACTUELS du catalogue.
+async function resolveSelection(storeId, doc) {
+  const items = (doc?.items || []).filter(x => x.active && x.photo);
+  const ids = [...new Set(items.map(x => x.product_id).filter(Boolean))];
+  let byId = new Map();
+  if (ids.length) {
+    try {
+      const rows = await db.rest(`products?select=id,slug,name,price,old_price,description,category,published,product_images(storage_path,is_cover,sort_order)&store_id=eq.${storeId}&id=in.(${ids.join(',')})`);
+      byId = new Map(rows.filter(p => p.published !== false).map(p => {
+        const img = (p.product_images || []).sort((a, b) => (b.is_cover - a.is_cover) || a.sort_order - b.sort_order)[0];
+        const info = String(p.description || '').replace(/\s+/g, ' ').trim();
+        return [p.id, { slug: p.slug, name: p.name, price: Number(p.price) || 0, old_price: p.old_price == null ? null : Number(p.old_price), image: img ? db.publicUrl(img.storage_path) : null, info: info.length > 90 ? info.slice(0, 88).trimEnd() + '…' : (info || p.category || '') }];
+      }));
+    } catch (e) { if (e.code !== 'MIGRATION_PENDING') throw e; }
+  }
+  return { items: items.map(x => ({ ...x, product: x.product_id ? byId.get(x.product_id) || null : null })) };
 }
 
 async function config(preview = false) {

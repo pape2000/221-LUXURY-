@@ -8,7 +8,7 @@
 //   site.<doc>.previous  version publiée précédente (pour revenir en arrière)
 import { HttpError } from './http.js';
 
-export const DOCS = ['layout', 'typography', 'identity'];
+export const DOCS = ['layout', 'typography', 'identity', 'selection', 'community'];
 
 // ---------------------------------------------------------------- polices
 // Catalogue fermé : seules ces polices peuvent être enregistrées (aucune URL libre).
@@ -93,6 +93,28 @@ export function resolveTypography(t) {
   return { vars, css: googleCssUrl(used) };
 }
 
+// ---------------------------------------------------------------- icônes (traits fins, 24×24, sans remplissage)
+export const ICONS = {
+  livraison: ['Livraison', '<path d="M1.5 6.5h12v9h-12z"/><path d="M13.5 9.5h4.2l3 3.2v2.8h-7.2"/><circle cx="5.5" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>'],
+  assistance: ['Assistance', '<path d="M4 13v-1a8 8 0 0 1 16 0v1"/><path d="M4 13h2.5v5H4.8A.8.8 0 0 1 4 17.2z"/><path d="M20 13h-2.5v5h1.7a.8.8 0 0 0 .8-.8z"/><path d="M17.5 18c0 1.6-1.8 2.5-4.5 2.5"/>'],
+  satisfaction: ['Satisfaction', '<circle cx="12" cy="12" r="9"/><path d="M8.3 14.2c.9 1.3 2.2 2 3.7 2s2.8-.7 3.7-2"/><path d="M9 9.6h.01M15 9.6h.01"/>'],
+  confiance: ['Confiance', '<path d="M12 2.8 4.5 5.6v5.6c0 4.7 3.2 8.4 7.5 10 4.3-1.6 7.5-5.3 7.5-10V5.6z"/><path d="m8.7 12 2.3 2.3 4.4-4.6"/>'],
+  coeur: ['Cœur', '<path d="M12 20s-7.5-4.5-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.5 15.5 12 20 12 20z"/>'],
+  diamant: ['Diamant', '<path d="M6.5 4h11l3.5 5-9 11-9-11z"/><path d="M3 9h18M9.5 4 8 9l4 11 4-11-1.5-5"/>'],
+  cadeau: ['Cadeau', '<path d="M3.5 9h17v3.5h-17zM5 12.5h14V21H5zM12 9v12"/><path d="M12 9c-1.5-3.8-6-4.3-6-1.6C6 9 12 9 12 9zm0 0c1.5-3.8 6-4.3 6-1.6C18 9 12 9 12 9z"/>'],
+  colis: ['Colis', '<path d="m12 2.8 8.5 4.6v9.2L12 21.2l-8.5-4.6V7.4z"/><path d="M3.5 7.4 12 12l8.5-4.6M12 12v9.2M7.8 5.1l8.5 4.6"/>'],
+  paiement: ['Paiement', '<rect x="2.5" y="5.5" width="19" height="13" rx="1.5"/><path d="M2.5 9.5h19M6 15h4"/>'],
+  securite: ['Sécurité', '<rect x="5" y="10.5" width="14" height="10" rx="1.5"/><path d="M8 10.5V7.8a4 4 0 0 1 8 0v2.7M12 14.5v2.5"/>'],
+  etoile: ['Étoile', '<path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z"/>'],
+  retour: ['Retours', '<path d="M4 9.5h11.5a4.5 4.5 0 0 1 0 9H9"/><path d="m7.5 6-3.5 3.5 3.5 3.5"/>'],
+  horloge: ['Rapidité', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5.2l3.4 2"/>'],
+  lieu: ['Zones', '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>'],
+  telephone: ['Téléphone', '<path d="M5 3.5h3.5l1.6 4.2-2.2 1.4a11 11 0 0 0 7 7l1.4-2.2 4.2 1.6V19a1.5 1.5 0 0 1-1.6 1.5A16.5 16.5 0 0 1 3.5 5.1 1.5 1.5 0 0 1 5 3.5z"/>'],
+  message: ['Message', '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/>'],
+  couronne: ['Couronne', '<path d="m3.5 8 4.2 3.5L12 5l4.3 6.5L20.5 8 19 18H5z"/><path d="M5 21h14"/>'],
+  main: ['Fait main', '<path d="M8 12.5V5.8a1.3 1.3 0 0 1 2.6 0V11M10.6 10.5V4.5a1.3 1.3 0 0 1 2.6 0v6M13.2 10.5V5.8a1.3 1.3 0 0 1 2.6 0v6.5M15.8 11V8.3a1.3 1.3 0 0 1 2.6 0v5.2c0 4-2.7 7-6.6 7-2.6 0-4.1-1.3-5.4-3.4l-2.2-3.7a1.3 1.3 0 0 1 2.2-1.4L8 13.6"/>']
+};
+
 // ---------------------------------------------------------------- sections de l'accueil
 // Sections intégrées au site (identifiants stables, repérés dans la page par data-lux-block).
 // Les champs vides conservent le texte d'origine du site (et sa traduction anglaise).
@@ -105,10 +127,12 @@ export const NATIVE_BLOCKS = [
   { id: 'promo', name: 'Offre en cours', tone: 'noir', fields: ['eyebrow', 'heading', 'text', 'button_text', 'button_link'] },
   { id: 'selection', name: 'Nos meilleures ventes (tout le catalogue)', tone: 'blanc', fields: ['eyebrow', 'heading', 'text'], defaultVisible: false, note: 'Désactivée par défaut : elle affichait exactement les mêmes produits que « Pièces populaires ».' },
   { id: 'maison', name: 'Notre maison (vidéo)', tone: 'noir', fields: ['eyebrow', 'heading', 'text', 'show_stats'], note: 'Vérifiez les chiffres affichés (clients, note moyenne) : masquez-les s’ils ne sont pas exacts.' },
+  { id: 'vitrine', name: 'Sélection (publications)', tone: 'blanc', fields: ['eyebrow', 'heading', 'text'], isNew: true, manage: '#/products/selection', note: 'Les publications se gèrent dans Produits › Sections › Sélection. Sans publication active, la section n’apparaît pas.' },
   { id: 'communaute', name: 'Artistes — communauté Instagram', tone: 'blanc', fields: ['eyebrow', 'heading'] },
   { id: 'pourquoi', name: 'Pourquoi nous choisir ?', tone: 'noir', fields: ['eyebrow', 'heading', 'text', 'artists'], isNew: true, note: 'S’affiche dès qu’au moins un artiste actif est enregistré.' },
+  { id: 'reseau', name: 'Notre communauté (photos Instagram)', tone: 'noir', fields: ['eyebrow', 'heading', 'text'], isNew: true, manage: '#/products/community', note: 'Les photos se gèrent dans Produits › Sections › Communauté. Sans photo active, la section n’apparaît pas.' },
   { id: 'newsletter', name: 'Cercle privé (newsletter)', tone: 'blanc', fields: ['eyebrow', 'heading', 'text'] },
-  { id: 'livraison', name: 'Livraison — votre satisfaction, notre priorité', tone: 'noir', fields: ['eyebrow', 'heading', 'text', 'image_url', 'show_modes', 'items'], isNew: true, note: 'Placée juste avant le pied de page. Les zones et tarifs viennent de la rubrique Livraison.' }
+  { id: 'livraison', name: 'Livraison, assistance, satisfaction, confiance', tone: 'clair', fields: ['eyebrow', 'heading', 'items'], isNew: true, note: 'Dernière section du site, juste avant le pied de page : quatre icônes avec titre et description.' }
 ];
 const NATIVE_IDS = new Set(NATIVE_BLOCKS.map(b => b.id));
 
@@ -116,15 +140,16 @@ const NATIVE_IDS = new Set(NATIVE_BLOCKS.map(b => b.id));
 // (bandeau d'annonce, panier, pied de page). Tout reste modifiable par la boutique.
 export const DEFAULT_CONTENT = {
   pourquoi: { eyebrow: 'Pourquoi nous choisir ?', heading: 'Ils portent 221 LUXURY', text: 'Des artistes qui partagent notre exigence du détail.', artists: [] },
+  vitrine: { eyebrow: 'Sélection', heading: 'Portés par vous', text: '' },
+  reseau: { eyebrow: 'Suivez-nous', heading: 'Notre communauté', text: '' },
+  // Textes fournis par la boutique (mission du 12/12/2026) ; modifiables dans le gestionnaire.
   livraison: {
-    eyebrow: 'Livraison', heading: 'Votre satisfaction, notre priorité',
-    text: 'Chaque commande est préparée avec soin et suivie jusqu’à sa remise.',
-    show_modes: true,
+    eyebrow: '', heading: '',
     items: [
-      { title: 'Paiement à la livraison', text: 'Disponible à Dakar.' },
-      { title: 'Livraison offerte', text: 'Dès 100 000 FCFA d’achat.' },
-      { title: 'Garantie authenticité', text: 'Garantie authenticité 221 LUXURY sur nos pièces.' },
-      { title: 'Une question ?', text: 'Notre équipe vous répond sur WhatsApp au +221 77 846 21 57.' }
+      { icon: 'livraison', title: 'Livraison', text: 'Livraison partout au Sénégal.' },
+      { icon: 'assistance', title: 'Assistance', text: 'Une équipe à votre écoute.' },
+      { icon: 'satisfaction', title: 'Satisfaction', text: 'Votre satisfaction est notre priorité.' },
+      { icon: 'confiance', title: 'Confiance', text: 'Une expérience d’achat soignée.' }
     ]
   }
 };
@@ -190,13 +215,39 @@ function cleanContent(id, c) {
     if (!Array.isArray(c.items) || c.items.length > 12) throw new HttpError(400, 'VALIDATION', `${label} : 12 éléments maximum.`);
     out.items = id === 'strip'
       ? c.items.map((x, i) => str(typeof x === 'string' ? x : x?.text, 80, `${label} — message ${i + 1}`)).filter(Boolean)
-      : c.items.map((x, i) => ({ title: str(x?.title, 80, `${label} — élément ${i + 1}`), text: str(x?.text, 300, `${label} — élément ${i + 1}`) })).filter(x => x.title || x.text);
+      : c.items.map((x, i) => ({ icon: ICONS[x?.icon] ? x.icon : (id === 'livraison' ? 'livraison' : ''), title: str(x?.title, 80, `${label} — élément ${i + 1}`), text: str(x?.text, 300, `${label} — élément ${i + 1}`) })).filter(x => x.title || x.text);
   }
   if ('artists' in c) {
     if (!Array.isArray(c.artists) || c.artists.length > 24) throw new HttpError(400, 'VALIDATION', '24 artistes maximum.');
     out.artists = c.artists.map(cleanArtist);
   }
   return out;
+}
+
+// Apparence propre à une section (n'affecte jamais les autres sections).
+const HEX = /^#[0-9a-f]{6}$/i;
+const num = (v, min, max) => { if (v == null || v === '') return null; const n = Number(v); if (!Number.isFinite(n)) return null; return Math.min(max, Math.max(min, Math.round(n * 100) / 100)); };
+export function cleanStyle(st) {
+  st = st && typeof st === 'object' ? st : {};
+  const font = (id, label) => { if (id == null || id === '') return null; if (!FONT_BY_ID.has(id)) throw new HttpError(400, 'VALIDATION', `${label} : police inconnue.`); return id; };
+  const color = (v, label) => { if (v == null || v === '') return null; if (!HEX.test(v)) throw new HttpError(400, 'VALIDATION', `${label} : couleur invalide.`); return v.toLowerCase(); };
+  const w = v => [300, 400, 500, 600, 700].includes(Number(v)) ? Number(v) : null;
+  const out = {
+    title_font: font(st.title_font, 'Police du titre'), text_font: font(st.text_font, 'Police de la description'),
+    title_scale: num(st.title_scale, .6, 1.6), text_scale: num(st.text_scale, .8, 1.4),
+    title_weight: w(st.title_weight), text_weight: w(st.text_weight),
+    spacing: num(st.spacing, .4, 1.8), letter: num(st.letter, -0.05, 0.3),
+    align: ['left', 'center'].includes(st.align) ? st.align : null,
+    title_color: color(st.title_color, 'Couleur du titre'), text_color: color(st.text_color, 'Couleur du texte'),
+    eyebrow_color: color(st.eyebrow_color, 'Couleur du sur-titre'), background: color(st.background, 'Couleur de fond')
+  };
+  for (const k of Object.keys(out)) if (out[k] == null) delete out[k];
+  return out;
+}
+export function layoutFonts(layout) {
+  const ids = [];
+  for (const b of layout?.blocks || []) for (const k of ['title_font', 'text_font']) if (b.style?.[k]) ids.push(b.style[k]);
+  return [...new Set(ids)];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -211,10 +262,22 @@ export function validateLayout(v) {
     if (!NATIVE_IDS.has(id) && !isCustom) throw new HttpError(400, 'VALIDATION', `Section inconnue : ${id}`);
     if (seen.has(id)) continue;
     seen.add(id);
-    blocks.push(isCustom ? { id, visible: b.visible !== false } : { id, visible: b.visible !== false, content: cleanContent(id, b.content) });
+    const removed = !isCustom && b.removed === true;
+    const blk = isCustom ? { id, visible: b.visible !== false } : { id, visible: removed ? false : b.visible !== false, content: removed ? {} : cleanContent(id, b.content) };
+    if (removed) blk.removed = true;
+    const style = removed ? {} : cleanStyle(b.style);
+    if (Object.keys(style).length) blk.style = style;
+    blocks.push(blk);
   }
-  // Une section intégrée n'est jamais perdue : si elle manque, elle est ajoutée (masquée) à la fin.
-  for (const nb of NATIVE_BLOCKS) if (!seen.has(nb.id)) blocks.push({ id: nb.id, visible: false, content: DEFAULT_CONTENT[nb.id] ? structuredClone(DEFAULT_CONTENT[nb.id]) : {} });
+  // Une section intégrée n'est jamais perdue : absente (ancienne version, nouvelle section), elle est
+  // remise à sa place d'origine avec sa visibilité par défaut.
+  NATIVE_BLOCKS.forEach((nb, i) => {
+    if (seen.has(nb.id)) return;
+    let at = 0;
+    for (let k = i - 1; k >= 0; k--) { const j = blocks.findIndex(x => x.id === NATIVE_BLOCKS[k].id); if (j >= 0) { at = j + 1; break; } }
+    blocks.splice(at, 0, { id: nb.id, visible: nb.defaultVisible !== false, content: DEFAULT_CONTENT[nb.id] ? structuredClone(DEFAULT_CONTENT[nb.id]) : {} });
+    seen.add(nb.id);
+  });
   return { blocks };
 }
 
@@ -248,5 +311,46 @@ export function validateIdentity(v) {
   return out;
 }
 
-export const VALIDATORS = { layout: validateLayout, typography: validateTypography, identity: validateIdentity };
-export const EMPTY = { layout: defaultLayout, typography: () => ({ global: null, zones: Object.fromEntries(TYPO_ZONES.map(([z]) => [z, null])) }), identity: () => validateIdentity({}) };
+const itemId = (v, i) => /^[a-z0-9-]{4,40}$/.test(v || '') ? v : `p${Date.now().toString(36)}${i}`;
+// Sélection : grande photo + personne + note réelle facultative + produit du catalogue (lu à jour à chaque affichage).
+export function validateSelection(v) {
+  const items = Array.isArray(v?.items) ? v.items : [];
+  if (items.length > 40) throw new HttpError(400, 'VALIDATION', '40 publications maximum.');
+  return {
+    items: items.map((x, i) => {
+      const n = `Publication ${i + 1}`;
+      const rating = x?.rating == null || x.rating === '' ? null : Number(x.rating);
+      if (rating != null && !(rating >= 1 && rating <= 5 && Math.round(rating * 2) === rating * 2)) throw new HttpError(400, 'VALIDATION', `${n} : note entre 1 et 5 (par demi-étoile).`);
+      const reviews = x?.reviews == null || x.reviews === '' ? null : Number(x.reviews);
+      if (reviews != null && !(Number.isInteger(reviews) && reviews >= 1 && reviews <= 1_000_000)) throw new HttpError(400, 'VALIDATION', `${n} : nombre d’évaluations invalide.`);
+      const date = str(x?.date, 10, `${n} — date`);
+      if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, 'VALIDATION', `${n} : date invalide.`);
+      const out = {
+        id: itemId(x?.id, i), photo: safeLink(x?.photo, `${n} — photo`), name: str(x?.name, 60, `${n} — nom`),
+        date, rating, reviews, comment: str(x?.comment, 500, `${n} — commentaire`),
+        product_id: UUID.test(x?.product_id || '') ? x.product_id : null, active: bool(x?.active)
+      };
+      if (out.active && !out.photo) throw new HttpError(400, 'VALIDATION', `${out.name || n} : ajoutez une photo avant d’activer la publication.`);
+      return out;
+    })
+  };
+}
+export const INSTAGRAM = /^https:\/\/(www\.)?instagram\.com\/[A-Za-z0-9._]{1,30}\/?(\?[^\s<>"']*)?$/;
+export function validateCommunity(v) {
+  const items = Array.isArray(v?.items) ? v.items : [];
+  if (items.length > 60) throw new HttpError(400, 'VALIDATION', '60 photos maximum.');
+  return {
+    items: items.map((x, i) => {
+      const n = `Photo ${i + 1}`;
+      let ig = str(x?.instagram, 300, `${n} — lien Instagram`);
+      if (/^@?[A-Za-z0-9._]{1,30}$/.test(ig)) ig = `https://www.instagram.com/${ig.replace(/^@/, '')}/`;
+      if (ig && !INSTAGRAM.test(ig)) throw new HttpError(400, 'VALIDATION', `${n} : lien Instagram invalide (ex. https://www.instagram.com/221__luxury/).`);
+      const out = { id: itemId(x?.id, i), photo: safeLink(x?.photo, `${n} — photo`), name: str(x?.name, 60, `${n} — nom`), description: str(x?.description, 200, `${n} — description`), instagram: ig, active: bool(x?.active) };
+      if (out.active && !out.photo) throw new HttpError(400, 'VALIDATION', `${out.name || n} : ajoutez une photo avant d’activer.`);
+      return out;
+    })
+  };
+}
+
+export const VALIDATORS = { layout: validateLayout, typography: validateTypography, identity: validateIdentity, selection: validateSelection, community: validateCommunity };
+export const EMPTY = { layout: defaultLayout, typography: () => ({ global: null, zones: Object.fromEntries(TYPO_ZONES.map(([z]) => [z, null])) }), identity: () => validateIdentity({}), selection: () => ({ items: [] }), community: () => ({ items: [] }) };

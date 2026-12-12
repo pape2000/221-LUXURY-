@@ -376,13 +376,17 @@
   }
 
   // ---------------------------------------------------------------- C. Produits
-  VIEWS.products = async (el) => {
+  VIEWS.products = async (el, sub) => {
+    if (sub === 'selection' || sub === 'community') {
+      header('Produits', sub === 'selection' ? 'Sections › Sélection : publications avec produit associé' : 'Sections › Communauté : photos et comptes Instagram');
+      return managedPage(el, sub);
+    }
     header('Produits', 'Catalogue réel de la boutique', `<button class="btn btn-sm" id="impP">${icon('upload')}<span>Importer</span></button><button class="btn btn-sm" id="expP">${icon('download')}<span>Exporter</span></button><button class="btn btn-primary" id="newP">${icon('plus')}<span>Ajouter un produit</span></button>`);
     const [products, cats, labels] = await Promise.all([api('products'), api('categories').catch(() => []), api('labels').catch(() => [])]);
     state.cache.products = products;
     const f = state.prodFilter || (state.prodFilter = { q: '', vis: '' });
     const selected = new Set();
-    el.innerHTML = `<div class="toolbar"><div class="search">${icon('search')}<input type="search" id="pq" placeholder="Rechercher un produit" value="${esc(f.q)}"></div>${sel('vis', f.vis, [['', 'Tous'], ['pub', 'Visibles'], ['draft', 'Masqués'], ['out', 'En rupture']]).replace('<select', '<select id="pv" style="width:auto"')}<span class="muted small" id="selInfo"></span></div><div id="pl"></div>`;
+    el.innerHTML = productsTabs('catalog') + `<div class="toolbar"><div class="search">${icon('search')}<input type="search" id="pq" placeholder="Rechercher un produit" value="${esc(f.q)}"></div>${sel('vis', f.vis, [['', 'Tous'], ['pub', 'Visibles'], ['draft', 'Masqués'], ['out', 'En rupture']]).replace('<select', '<select id="pv" style="width:auto"')}<span class="muted small" id="selInfo"></span></div><div id="pl"></div>`;
     const filtered = () => { const term = f.q.toLowerCase(); return products.filter(p => (!term || `${p.name} ${p.slug} ${p.category || ''}`.toLowerCase().includes(term)) && (!f.vis || (f.vis === 'pub' ? p.published !== false : f.vis === 'draft' ? p.published === false : isOut(p)))); };
     const updSel = () => { $('#selInfo', el).textContent = selected.size ? `${selected.size} sélectionné(s)` : ''; };
     const draw = () => {
@@ -859,7 +863,7 @@
         <div class="section-title">Modèles de sections à ajouter</div>
         <div class="lib">${TPL.map(([k, n, d]) => `<div class="tpl"><div class="pv">${thumb(k)}</div><div class="meta"><h4>${esc(n)}</h4><p>${esc(d)}</p><div style="display:flex;gap:8px"><button class="btn btn-sm" data-prev="${k}">${icon('eye')} Aperçu</button><button class="btn btn-sm btn-primary" data-add="${k}">${icon('plus')} Ajouter au site</button></div></div></div>`).join('')}</div>`;
       $$('[data-prev]', box).forEach(b => b.onclick = () => { const t = TPL.find(x => x[0] === b.dataset.prev); const d = drawer('Aperçu — ' + t[1], `<iframe class="preview-frame" style="height:520px" sandbox="" srcdoc="${esc(previewDoc({ template: t[0], title: t[1], settings: demoSettings(t[0]), custom_html: '<div style="padding:60px;text-align:center;font-family:serif;font-size:28px">Votre HTML ici</div>' }))}"></iframe><p class="muted small">Aperçu avec un contenu d’exemple.</p>`); });
-      $$('[data-react]', box).forEach(b => b.onclick = async () => { try { const blocks = lay.draft.blocks.map(x => x.id === b.dataset.react ? { ...x, visible: true } : x); await siteDoc.save('layout', { blocks }); toast('Section réactivée dans le brouillon. Publiez depuis « Page d’accueil ».'); location.hash = '#/sections'; } catch (e) { fail(e); } });
+      $$('[data-react]', box).forEach(b => b.onclick = async () => { try { const blocks = lay.draft.blocks.map(x => x.id === b.dataset.react ? { ...x, visible: true, removed: false, content: x.removed ? structuredClone(lay.defaults[x.id] || {}) : x.content } : x); await siteDoc.save('layout', { blocks }); toast('Section réactivée dans le brouillon. Publiez depuis « Page d’accueil ».'); location.hash = '#/sections'; } catch (e) { fail(e); } });
       $$('[data-add]', box).forEach(b => b.onclick = async () => {
         const t = TPL.find(x => x[0] === b.dataset.add);
         await busy(b, async () => { try { const s = await api('sections', { method: 'POST', body: { template: t[0], title: t[1], settings: demoSettings(t[0]), placement: 'home_after_hero', position: sections.length, is_active: false, custom_html: t[0] === 'custom' ? '<div class="bloc">\n  <h2>Titre</h2>\n  <p>Votre contenu.</p>\n</div>' : null, custom_css: t[0] === 'custom' ? '.bloc{padding:60px 20px;text-align:center;font-family:Georgia,serif}' : null } }); toast('Section ajoutée en brouillon. Personnalisez-la puis publiez-la.'); state.openSection = s.id; location.hash = '#/sections/mine'; } catch (e) { fail(e); } });
@@ -959,7 +963,7 @@
     discard: name => api(`site/${name}/discard`, { method: 'POST', body: {} }),
     revert: name => api(`site/${name}/revert`, { method: 'POST', body: {} })
   };
-  const sitePreviewUrl = (hash = '#/') => '/?apercu=1' + hash;
+  const sitePreviewUrl = (hash = '#/', only = '') => '/?apercu=1' + (only ? '&seul=' + encodeURIComponent(only) : '') + hash;
   function typedConfirm(title, text, expected, okLabel = 'Supprimer définitivement') {
     return new Promise(res => {
       const ov = document.createElement('div'); ov.className = 'overlay'; ov.style.zIndex = 95;
@@ -1008,7 +1012,7 @@
     holder.querySelector('[data-db=revert]')?.addEventListener('click', async () => { if (!await confirmBox('Revenir à la version précédente ?', 'La version publiée précédente est placée dans le brouillon. Vérifiez-la dans l’aperçu puis publiez-la.', { danger: false, ok: 'Restaurer dans le brouillon' })) return; try { await siteDoc.revert(name); toast('Version précédente restaurée dans le brouillon.'); reload(); } catch (er) { fail(er); } });
   }
 
-  // ----- Sections › Page d'accueil
+  // ----- Sections › Page d'accueil : vignettes, glisser-déposer, Modifier / Aperçu / Personnaliser / Désactiver / Supprimer
   function mergeCustomBlocks(blocks, custom) {
     const ids = new Set(blocks.map(b => b.id));
     for (const c of custom) {
@@ -1022,107 +1026,382 @@
     }
     return blocks;
   }
+  // Polices : pile de secours identique à celle du serveur (api/_lib/site.js).
+  const FONT_STACK_CAT = { serif: "'Times New Roman', Georgia, serif", sans: "'Helvetica Neue', Helvetica, Arial, sans-serif", display: "'Helvetica Neue', Arial, sans-serif", condensed: "'Arial Narrow', 'Helvetica Neue', Arial, sans-serif" };
+  function fontsPayload(fonts, ids) {
+    const list = [...new Set(ids.filter(Boolean))].map(id => fonts.find(f => f.id === id)).filter(Boolean);
+    const g = list.filter(f => f.google);
+    return {
+      css: g.length ? 'https://fonts.googleapis.com/css2?' + g.map(f => 'family=' + encodeURIComponent(f.family).replace(/%20/g, '+') + ':wght@' + f.weights).join('&') + '&display=swap' : null,
+      stacks: Object.fromEntries(list.map(f => [f.id, `'${f.family}', ${FONT_STACK_CAT[f.cat] || FONT_STACK_CAT.sans}`]))
+    };
+  }
+  // Aperçu réel : la vraie page publique, isolée sur une section, mise à jour en direct par message (rien n'est enregistré).
+  function livePreview(holder, blockId, { height = 640 } = {}) {
+    holder.innerHTML = `<div class="lp-bar"><div class="seg"><button type="button" class="on" data-w="1280">${icon('overview')} Ordinateur</button><button type="button" data-w="390">${icon('phone')} Téléphone</button></div><span class="small muted" data-st>Chargement de la vraie page…</span></div><div class="lp-frame-wrap" style="height:${height}px"><iframe title="Aperçu réel" loading="lazy"></iframe></div>`;
+    const wrap = holder.querySelector('.lp-frame-wrap'), fr = holder.querySelector('iframe');
+    let width = 1280, last = null, ready = false;
+    const fit = () => { const s = Math.min(1, wrap.clientWidth / width); fr.style.width = width + 'px'; fr.style.height = Math.round(height / s) + 'px'; fr.style.transform = `scale(${s})`; };
+    fr.src = sitePreviewUrl('#/', blockId);
+    fr.onload = () => {
+      const t0 = Date.now();
+      const wait = () => { let ok = false; try { ok = fr.contentDocument?.documentElement?.dataset.lux221V2 === 'ready'; } catch {} if (ok) { ready = true; holder.querySelector('[data-st]').textContent = 'Rendu réel du site, avant enregistrement.'; if (last) send(last); } else if (Date.now() - t0 < 60000) setTimeout(wait, 300); };
+      wait();
+    };
+    const send = msg => { last = msg; if (ready) fr.contentWindow?.postMessage({ type: 'lux221:preview', ...msg }, location.origin); };
+    holder.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { width = Number(b.dataset.w); holder.querySelectorAll('[data-w]').forEach(x => x.classList.toggle('on', x === b)); fit(); });
+    new ResizeObserver(fit).observe(wrap); fit();
+    return { send };
+  }
+  // Vignette : miniature construite avec le contenu, les photos et les couleurs réelles de la section.
+  function blockThumb(b, cat, doc) {
+    const c = b.content || {}, st = b.style || {}, d = doc.defaults[b.id] || {};
+    const dark = cat?.tone === 'noir' || b.id === 'hero';
+    const bg = st.background || (cat?.tone === 'clair' ? '#f5f5f3' : dark ? '#0b0b0b' : '#ffffff');
+    const fg = st.title_color || (dark && !st.background ? '#ffffff' : '#0b0b0b');
+    const fonts = doc.fonts || [];
+    const ff = id => { const f = fonts.find(x => x.id === id); return f ? `'${f.family}', ${FONT_STACK_CAT[f.cat]}` : ''; };
+    const title = c.heading || d.heading || ({ hero: 'L’exigence comme signature', collections: 'Nos collections', nouveautes: 'Nouveautés', populaires: 'Pièces convoitées', promo: 'Offre en cours', selection: 'Meilleures ventes', maison: 'N°1 Fashion Jewelry', communaute: 'Suivez-nous', newsletter: 'Accédez aux ventes privées', strip: 'N°1 Fashion Jewelry in Senegal ✦ Livraison rapide' }[b.id] || cat?.name || '');
+    const img = u => u ? `<i style="background-image:url('${esc(u)}')"></i>` : '<i></i>';
+    let motif = '';
+    const art = (c.artists || []).find(a => a.photo);
+    const managed = doc.managed || {};
+    if (b.id === 'hero' || b.id === 'maison') motif = `<div class="th-video">${icon('eye')}</div>`;
+    else if (['nouveautes', 'populaires', 'selection', 'collections'].includes(b.id)) motif = `<div class="th-row">${'<i></i>'.repeat(4)}</div>`;
+    else if (b.id === 'communaute') motif = `<div class="th-row round">${'<i></i>'.repeat(5)}</div>`;
+    else if (b.id === 'pourquoi') motif = `<div class="th-split">${img(art?.photo)}<span></span></div>`;
+    else if (b.id === 'vitrine') motif = `<div class="th-row tall">${[0, 1, 2].map(k => img(managed.selection?.photos?.[k])).join('')}</div>`;
+    else if (b.id === 'reseau') motif = `<div class="th-mosaic">${[0, 1, 2].map(k => img(managed.community?.photos?.[k])).join('')}</div>`;
+    else if (b.id === 'livraison') motif = `<div class="th-icons">${(c.items || d.items || []).slice(0, 4).map(x => `<span><svg viewBox="0 0 24 24">${doc.icons?.[x.icon]?.[1] || ''}</svg><b>${esc(x.title || '')}</b></span>`).join('')}</div>`;
+    else if (b.id === 'newsletter') motif = '<div class="th-input"></div>';
+    else if (b.id === 'promo') motif = '<div class="th-frame"></div>';
+    const showTitle = b.id !== 'livraison' || c.heading;
+    return `<div class="th" style="background:${esc(bg)};color:${esc(fg)};text-align:${st.align === 'left' ? 'left' : 'center'}">${showTitle ? `<div class="th-title" style="font-family:${esc(ff(st.title_font))};font-weight:${st.title_weight || 400}">${esc(title)}</div>` : ''}${motif}</div>`;
+  }
   async function sectionsHome(box) {
-    let doc, blocks, cat, customs;
+    let doc, blocks, cat, customs, saved;
     const load = async () => {
       doc = await siteDoc.get('layout');
       cat = Object.fromEntries(doc.catalog.map(b => [b.id, b]));
       customs = Object.fromEntries(doc.custom.map(c => ['c:' + c.id, c]));
       blocks = mergeCustomBlocks(structuredClone(doc.draft.blocks), doc.custom).filter(b => !b.id.startsWith('c:') || customs[b.id]);
+      saved = JSON.stringify(blocks);
       draw();
     };
     const save = async msg => { try { doc = await siteDoc.save('layout', { blocks }); toast(msg || 'Enregistré dans le brouillon.'); await load(); } catch (e) { fail(e); } };
     const nameOf = b => b.id.startsWith('c:') ? (customs[b.id]?.title || 'Section personnalisée') : (cat[b.id]?.name || b.id);
-    const pending = b => b.id === 'pourquoi' && !((b.content?.artists || []).some(a => a.active && a.validated && a.photo));
-    const rowHtml = (b, i, list) => {
+    const emptyReason = b => {
+      if (b.id === 'pourquoi' && !((b.content?.artists || []).some(a => a.active && a.validated && a.photo))) return 'Aucun artiste actif : invisible sur le site';
+      if (b.id === 'vitrine' && !doc.managed?.selection?.published) return doc.managed?.selection?.draft ? 'Publications à publier (Produits › Sections)' : 'Aucune publication active : invisible sur le site';
+      if (b.id === 'reseau' && !doc.managed?.community?.published) return doc.managed?.community?.draft ? 'Photos à publier (Produits › Sections)' : 'Aucune photo active : invisible sur le site';
+      return '';
+    };
+    const card = (b, pos) => {
       const c = cat[b.id], cu = customs[b.id];
       const kind = cu ? badge('kind', 'Personnalisée') : c?.isNew ? badge('ok', 'Nouvelle') : badge('kind', 'Intégrée');
-      const tone = cu ? '' : `<span class="tone-dot ${c?.tone === 'noir' ? 'dark' : 'light'}" title="Section ${c?.tone === 'noir' ? 'noire' : 'blanche'}"></span>`;
-      const status = b.visible === false ? badge('kind', 'Désactivée') : pending(b) ? badge('pending', 'À compléter : aucun artiste actif') : cu && !(cu.is_active && cu.is_published) ? badge('pending', 'Non publiée') : badge('ok', 'Affichée');
-      return `<div class="blk-row" data-id="${esc(b.id)}"><div class="blk-pos">${b.visible === false ? '—' : String(i + 1).padStart(2, '0')}</div>${tone}<div class="blk-main"><div class="blk-name">${esc(nameOf(b))}</div><div class="blk-meta">${kind} ${status}</div></div>
-        <div class="blk-actions">${b.visible !== false ? `<button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} title="Monter" aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === list.length - 1 ? 'disabled' : ''} title="Descendre" aria-label="Descendre">${icon('down')}</button>` : ''}
-        <button class="icon-btn" data-ed title="Modifier" aria-label="Modifier">${icon('edit')}</button>
-        <button class="icon-btn" data-tg title="${b.visible === false ? 'Réactiver' : 'Désactiver'}" aria-label="${b.visible === false ? 'Réactiver' : 'Désactiver'}">${icon(b.visible === false ? 'eye' : 'eyeoff')}</button>
-        ${cu ? `<button class="icon-btn" data-rm title="Supprimer définitivement" aria-label="Supprimer définitivement">${icon('trash')}</button>` : ''}</div></div>`;
+      const er = emptyReason(b);
+      const status = b.visible === false ? badge('kind', b.removed ? 'Retirée de la page' : 'Désactivée') : er ? badge('pending', er) : cu && !(cu.is_active && cu.is_published) ? badge('pending', 'Non publiée') : badge('ok', 'Active');
+      const thumb = cu ? `<div class="th" style="background:#fff;color:#0b0b0b"><div class="th-title">${esc(cu.title)}</div><div class="th-row">${'<i></i>'.repeat(3)}</div></div>` : blockThumb(b, c, doc);
+      return `<div class="sec-card ${b.visible === false ? 'off' : ''}" data-id="${esc(b.id)}" ${b.visible !== false ? 'draggable="true"' : ''}>
+        <button type="button" class="sec-thumb" data-act="custom" title="Personnaliser">${thumb}</button>
+        <div class="sec-info"><div class="sec-top">${b.visible !== false ? `<span class="sec-pos" title="Position sur la page">${String(pos).padStart(2, '0')}</span><span class="drag" title="Glisser pour déplacer" aria-hidden="true">⋮⋮</span>` : ''}<strong>${esc(nameOf(b))}</strong></div>
+          <div class="blk-meta">${kind} ${status}</div>
+          <div class="sec-actions">
+            <button type="button" class="btn btn-sm" data-act="edit">${icon('edit')} Modifier</button>
+            <button type="button" class="btn btn-sm" data-act="preview">${icon('eye')} Aperçu</button>
+            ${!b.removed ? `<button type="button" class="btn btn-sm" data-act="custom">${icon('theme')} Personnaliser</button>` : ''}
+            <button type="button" class="btn btn-sm" data-act="toggle">${icon(b.visible === false ? 'eye' : 'eyeoff')} ${b.visible === false ? (b.removed ? 'Remettre sur la page' : 'Réactiver') : 'Désactiver'}</button>
+            ${b.removed ? '' : `<button type="button" class="btn btn-sm btn-ghost-danger" data-act="delete">${icon('trash')} Supprimer</button>`}
+            ${b.visible !== false ? `<span class="mv"><button type="button" class="icon-btn" data-mv="-1" aria-label="Monter">${icon('up')}</button><button type="button" class="icon-btn" data-mv="1" aria-label="Descendre">${icon('down')}</button></span>` : ''}
+          </div></div></div>`;
     };
     const draw = () => {
       const shown = blocks.filter(b => b.visible !== false), off = blocks.filter(b => b.visible === false);
       box.innerHTML = `<div id="dbar"></div>
-        <p class="muted small" style="margin:4px 0 16px">Ordre d’affichage de la page d’accueil, de haut en bas. Chaque changement est enregistré dans le brouillon ; publiez pour l’appliquer au site. Désactiver une section ne supprime jamais ses informations.</p>
-        <div class="section-title">Affichées sur le site (${shown.length})</div><div class="card blk-list" style="padding:0">${shown.map((b, i) => rowHtml(b, i, shown)).join('') || '<p class="muted" style="padding:16px">Aucune section affichée.</p>'}</div>
-        <div class="section-title">Désactivées (${off.length})</div><div class="card blk-list" style="padding:0">${off.map((b, i) => rowHtml(b, i, off)).join('') || '<p class="muted" style="padding:16px">Aucune section désactivée.</p>'}</div>
-        <p class="muted small" style="margin-top:12px">Pour ajouter une nouvelle section, ouvrez la <a href="#/sections/library">bibliothèque</a>.</p>`;
+        <p class="muted small" style="margin:4px 0 16px">Ordre de la page d’accueil, de haut en bas. Glissez une carte (ou utilisez les flèches) pour la déplacer. Chaque changement est enregistré dans le brouillon ; publiez pour l’appliquer au site. Désactiver ne supprime aucune information.</p>
+        <div class="section-title">Sur la page (${shown.length})</div><div class="sec-grid" id="secOn">${shown.map((b, i) => card(b, i + 1)).join('') || '<p class="muted">Aucune section affichée.</p>'}</div>
+        <div class="section-title">Désactivées (${off.length})</div><div class="sec-grid">${off.map(b => card(b, 0)).join('') || '<p class="muted">Aucune section désactivée.</p>'}</div>
+        <p class="muted small" style="margin-top:12px">Nouvelle section : ouvrez la <a href="#/sections/library">bibliothèque</a>.</p>`;
       draftBar($('#dbar', box), doc, 'layout', load, '#/');
-      $$('.blk-row', box).forEach(r => {
+      $$('.sec-card', box).forEach(r => {
         const b = blocks.find(x => x.id === r.dataset.id);
-        r.querySelector('[data-ed]').onclick = () => b.id.startsWith('c:') ? (state.openSection = b.id.slice(2), location.hash = '#/sections/mine') : editBlock(b);
-        r.querySelector('[data-tg]').onclick = () => { b.visible = b.visible === false; save(b.visible ? `« ${nameOf(b)} » réactivée (brouillon).` : `« ${nameOf(b)} » désactivée (brouillon) : ses informations sont conservées.`); };
-        r.querySelectorAll('[data-mv]').forEach(mb => mb.onclick = () => {
-          const shown = blocks.filter(x => x.visible !== false);
-          const i = shown.indexOf(b), other = shown[i + Number(mb.dataset.mv)];
-          if (!other) return;
-          const a = blocks.indexOf(b), c = blocks.indexOf(other);
-          [blocks[a], blocks[c]] = [blocks[c], blocks[a]];
-          save('Ordre enregistré (brouillon).');
-        });
-        r.querySelector('[data-rm]')?.addEventListener('click', async () => {
-          const cu = customs[b.id];
-          if (!await typedConfirm(`Supprimer « ${cu.title} » ?`, 'La section, son contenu et son historique de versions seront supprimés définitivement. Pour la retirer sans rien perdre, désactivez-la plutôt.', cu.title)) return;
-          try { await api('sections/' + cu.id, { method: 'DELETE' }); blocks = blocks.filter(x => x.id !== b.id); await save('Section supprimée définitivement.'); } catch (e) { fail(e); }
+        r.querySelectorAll('[data-act]').forEach(btn => btn.onclick = () => act(btn.dataset.act, b));
+        r.querySelectorAll('[data-mv]').forEach(mb => mb.onclick = () => move(b, Number(mb.dataset.mv)));
+      });
+      // glisser-déposer (ordinateur) ; les flèches restent disponibles au clavier et sur téléphone
+      let dragId = null;
+      $$('#secOn .sec-card', box).forEach(r => {
+        r.addEventListener('dragstart', e => { dragId = r.dataset.id; r.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragId); });
+        r.addEventListener('dragend', () => { r.classList.remove('dragging'); $$('.drop-before,.drop-after', box).forEach(x => x.classList.remove('drop-before', 'drop-after')); });
+        r.addEventListener('dragover', e => { if (!dragId || dragId === r.dataset.id) return; e.preventDefault(); const after = e.offsetY > r.clientHeight / 2; r.classList.toggle('drop-after', after); r.classList.toggle('drop-before', !after); });
+        r.addEventListener('dragleave', () => r.classList.remove('drop-before', 'drop-after'));
+        r.addEventListener('drop', e => {
+          e.preventDefault(); const after = r.classList.contains('drop-after'); r.classList.remove('drop-before', 'drop-after');
+          const from = blocks.findIndex(x => x.id === dragId); if (from < 0 || dragId === r.dataset.id) return;
+          const [m] = blocks.splice(from, 1); let to = blocks.findIndex(x => x.id === r.dataset.id); if (after) to++;
+          blocks.splice(to, 0, m); dragId = null; save('Ordre enregistré (brouillon).');
         });
       });
     };
+    const move = (b, dir) => {
+      const shown = blocks.filter(x => x.visible !== false);
+      const other = shown[shown.indexOf(b) + dir]; if (!other) return;
+      const a = blocks.indexOf(b), c = blocks.indexOf(other);
+      [blocks[a], blocks[c]] = [blocks[c], blocks[a]];
+      save('Ordre enregistré (brouillon).');
+    };
+    const act = async (a, b) => {
+      const cu = customs[b.id];
+      if (a === 'edit') {
+        if (cu) { state.openSection = cu.id; location.hash = '#/sections/mine'; return; }
+        return editBlock(b);
+      }
+      if (a === 'preview') return previewBlock(b);
+      if (a === 'custom') return customizeBlock(b);
+      if (a === 'toggle') {
+        if (b.removed) { b.removed = false; b.visible = true; b.content = structuredClone(doc.defaults[b.id] || {}); return save(`« ${nameOf(b)} » remise sur la page (brouillon).`); }
+        b.visible = b.visible === false; return save(b.visible ? `« ${nameOf(b)} » réactivée (brouillon).` : `« ${nameOf(b)} » désactivée (brouillon) : ses informations sont conservées.`);
+      }
+      if (a === 'delete') {
+        if (cu) {
+          if (!await typedConfirm(`Supprimer « ${cu.title} » ?`, 'La section, son contenu et son historique de versions seront supprimés définitivement. Pour la retirer sans rien perdre, désactivez-la plutôt.', cu.title)) return;
+          try { await api('sections/' + cu.id, { method: 'DELETE' }); blocks = blocks.filter(x => x.id !== b.id); return save('Section supprimée définitivement.'); } catch (e) { return fail(e); }
+        }
+        if (!await typedConfirm(`Retirer « ${nameOf(b)} » de la page ?`, 'Ses textes et sa personnalisation seront effacés (le reste du site n’est pas touché). Elle restera disponible dans la bibliothèque pour être remise plus tard. Pour la masquer sans rien perdre, utilisez plutôt « Désactiver ».', nameOf(b), 'Retirer de la page')) return;
+        b.removed = true; b.visible = false; b.content = {}; delete b.style;
+        return save(`« ${nameOf(b)} » retirée de la page (brouillon).`);
+      }
+    };
+    const previewBlock = (b) => {
+      const d = drawer('Aperçu — ' + nameOf(b), '<div id="pvx"></div><p class="muted small">Version du brouillon, rendue par la vraie page du site. Les modifications non publiées ne sont visibles que par vous.</p>', `<a class="btn" href="${esc(sitePreviewUrl('#/'))}" target="_blank" rel="noopener">${icon('eye')} Ouvrir la page entière</a><button class="btn btn-primary" data-x>Fermer</button>`);
+      d.classList.add('drawer-wide'); d.querySelector('[data-x]').onclick = closeDrawer;
+      livePreview($('#pvx', d), b.id, { height: 620 });
+    };
+    // ---- Personnaliser : apparence propre à la section, aperçu réel en direct, annulation possible.
+    const customizeBlock = (b, start) => {
+      const original = structuredClone(b.style || {});
+      let st = structuredClone(start ?? original);
+      const fonts = doc.fonts || [];
+      const fontOpts = (v) => `<option value="">Police du site</option>${['serif', 'sans', 'condensed', 'display'].map(c => `<optgroup label="${{ serif: 'Avec empattements', sans: 'Sans empattements', condensed: 'Condensées', display: 'Affichage' }[c]}">${fonts.filter(f => f.cat === c).map(f => `<option value="${f.id}" ${v === f.id ? 'selected' : ''}>${esc(f.family)}</option>`).join('')}</optgroup>`).join('')}`;
+      const range = (k, label, min, max, step, dflt, fmt) => `<div class="field"><label>${esc(label)} <output data-o="${k}">${fmt(st[k] ?? dflt)}</output></label><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${st[k] ?? dflt}"></div>`;
+      const pct = v => Math.round(v * 100) + ' %';
+      const color = (k, label) => `<div class="field"><label>${esc(label)}</label><div class="color-field"><input type="color" data-k="${k}" value="${esc(st[k] || '#0b0b0b')}" ${st[k] ? '' : 'data-unset="1"'}><button type="button" class="btn btn-sm btn-ghost" data-clear="${k}">Couleur d’origine</button><span class="small muted" data-cs="${k}">${st[k] ? esc(st[k]) : 'origine'}</span></div></div>`;
+      const weights = [['', 'Origine'], ['300', 'Fine'], ['400', 'Normale'], ['500', 'Moyenne'], ['600', 'Semi-grasse'], ['700', 'Grasse']];
+      const d = drawer('Personnaliser — ' + nameOf(b), `<div class="cz-grid"><form id="czf" class="cz-controls">
+        <div class="section-title">Titre</div>
+        <div class="field"><label>Police du titre</label><select data-k="title_font">${fontOpts(st.title_font)}</select></div>
+        ${range('title_scale', 'Taille du titre', .6, 1.6, .05, 1, pct)}
+        <div class="row"><div class="field"><label>Épaisseur du titre</label><select data-k="title_weight">${weights.map(([v, l]) => `<option value="${v}" ${String(st.title_weight || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        ${range('letter', 'Espacement des lettres', -.05, .3, .01, 0, v => (Number(v) * 100).toFixed(0))}</div>
+        ${color('title_color', 'Couleur du titre')}${color('eyebrow_color', 'Couleur du sur-titre')}
+        <div class="section-title">Description</div>
+        <div class="field"><label>Police de la description</label><select data-k="text_font">${fontOpts(st.text_font)}</select></div>
+        ${range('text_scale', 'Taille de la description', .8, 1.4, .05, 1, pct)}
+        <div class="field"><label>Épaisseur de la description</label><select data-k="text_weight">${weights.slice(0, 4).map(([v, l]) => `<option value="${v}" ${String(st.text_weight || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        ${color('text_color', 'Couleur de la description')}
+        <div class="section-title">Mise en page</div>
+        ${range('spacing', 'Espacement vertical', .4, 1.8, .05, 1, pct)}
+        <div class="field"><label>Alignement</label><div class="seg" data-seg="align"><button type="button" data-v="" class="${!st.align ? 'on' : ''}">Origine</button><button type="button" data-v="left" class="${st.align === 'left' ? 'on' : ''}">Gauche</button><button type="button" data-v="center" class="${st.align === 'center' ? 'on' : ''}">Centré</button></div></div>
+        ${color('background', 'Couleur de fond')}
+        <p class="help">Ces réglages ne concernent que cette section. Les polices générales se règlent dans Couleurs et personnalisation › Polices d’écriture.</p>
+      </form><div class="cz-preview"><div id="czpv"></div></div></div>`,
+        `<button class="btn" id="czReset">Annuler les changements</button><button class="btn" id="czDefault">Apparence d’origine</button><button class="btn btn-primary" id="czSave">Enregistrer dans le brouillon</button>`);
+      d.classList.add('drawer-wide');
+      const lp = livePreview($('#czpv', d), b.id, { height: 560 });
+      const form = $('#czf', d);
+      const push = () => { const blk = { ...b, style: st }; lp.send({ block: blk, fonts: fontsPayload(fonts, [st.title_font, st.text_font]) }); };
+      let tm; const changed = () => { clearTimeout(tm); tm = setTimeout(push, 120); };
+      form.addEventListener('input', e => {
+        const k = e.target.dataset.k; if (!k) return;
+        const v = e.target.value;
+        if (e.target.type === 'range') { st[k] = Number(v); const o = form.querySelector(`[data-o="${k}"]`); if (o) o.textContent = k === 'letter' ? (Number(v) * 100).toFixed(0) : pct(Number(v)); }
+        else if (e.target.type === 'color') { st[k] = v; form.querySelector(`[data-cs="${k}"]`).textContent = v; }
+        else if (k.endsWith('_weight')) { if (v) st[k] = Number(v); else delete st[k]; }
+        else { if (v) st[k] = v; else delete st[k]; }
+        changed();
+      });
+      $$('[data-clear]', form).forEach(btn => btn.onclick = () => { delete st[btn.dataset.clear]; form.querySelector(`[data-cs="${btn.dataset.clear}"]`).textContent = 'origine'; changed(); });
+      $$('[data-seg=align] button', form).forEach(btn => btn.onclick = () => { if (btn.dataset.v) st.align = btn.dataset.v; else delete st.align; $$('[data-seg=align] button', form).forEach(x => x.classList.toggle('on', x === btn)); changed(); });
+      // Rien n'est modifié tant que « Enregistrer » n'est pas utilisé.
+      $('#czReset', d).onclick = () => { closeDrawer(); customizeBlock(b); toast('Changements non enregistrés annulés.'); };
+      $('#czDefault', d).onclick = () => { closeDrawer(); customizeBlock(b, {}); toast('Apparence d’origine affichée : enregistrez pour la conserver.'); };
+      $('#czSave', d).onclick = e => busy(e.currentTarget, async () => { b.style = st; try { doc = await siteDoc.save('layout', { blocks }); toast('Apparence enregistrée dans le brouillon. Publiez pour l’appliquer au site.'); closeDrawer(); await load(); } catch (er) { b.style = original; fail(er); } });
+      push();
+    };
     const editBlock = async (b) => {
       const c = cat[b.id];
+      if (c.manage) {
+        const d0 = drawer('Modifier — ' + c.name, `<div class="notice-small">${esc(c.note)}</div><form id="bf">${field('Sur-titre', `<input type="text" name="eyebrow" maxlength="80" value="${esc(b.content?.eyebrow || '')}">`)}${field('Titre', `<input type="text" name="heading" maxlength="140" value="${esc(b.content?.heading || '')}">`)}${field('Texte d’introduction (facultatif)', `<textarea name="text" maxlength="1200">${esc(b.content?.text || '')}</textarea>`)}</form>`,
+          `<a class="btn" href="${esc(c.manage)}">${icon('edit')} Gérer le contenu</a><button class="btn btn-primary" id="bsave">Enregistrer dans le brouillon</button>`);
+        $('#bsave', d0).onclick = e => busy(e.currentTarget, async () => { const o = formData($('#bf', d0)); b.content = { eyebrow: o.eyebrow.trim(), heading: o.heading.trim(), text: o.text.trim() }; try { doc = await siteDoc.save('layout', { blocks }); toast('Enregistré dans le brouillon.'); closeDrawer(); load(); } catch (er) { fail(er); } });
+        return;
+      }
       const ct = structuredClone(b.content || {});
       const dflt = doc.defaults[b.id] || {};
       const ph = 'Texte d’origine conservé si vide';
       const f = c.fields;
-      const text = (k, label, max, area) => f.includes(k) ? field(label, area ? `<textarea name="${k}" maxlength="${max}" placeholder="${ph}">${esc(ct[k] || '')}</textarea>` : `<input type="text" name="${k}" maxlength="${max}" value="${esc(ct[k] || '')}" placeholder="${ph}">`) : '';
+      const text = (k, label, max, area) => f.includes(k) ? field(label, area ? `<textarea name="${k}" maxlength="${max}" placeholder="${ph}">${esc(ct[k] || '')}</textarea>` : `<input type="text" name="${k}" maxlength="${max}" value="${esc(ct[k] || '')}" placeholder="${b.id === 'livraison' ? 'Facultatif' : ph}">`) : '';
       const d = drawer('Modifier — ' + c.name, `${c.note ? `<div class="notice-small">${esc(c.note)}</div>` : ''}<form id="bf">
         ${text('eyebrow', 'Sur-titre', 80)}${text('heading', 'Titre', 140)}${text('text', 'Texte', 1200, true)}
         ${f.includes('button_text') ? `<div class="row">${field(b.id === 'hero' ? 'Premier bouton' : 'Texte du bouton', `<input type="text" name="button_text" maxlength="40" value="${esc(ct.button_text || '')}" placeholder="${ph}">`)}${field('Lien', `<input type="text" name="button_link" value="${esc(ct.button_link || '')}" placeholder="#/shop">`)}</div>` : ''}
         ${f.includes('button2_text') ? `<div class="row">${field('Second bouton', `<input type="text" name="button2_text" maxlength="40" value="${esc(ct.button2_text || '')}" placeholder="${ph}">`)}${field('Lien', `<input type="text" name="button2_link" value="${esc(ct.button2_link || '')}" placeholder="#/shop?new=1">`)}</div>` : ''}
         ${f.includes('show_stats') ? sw('show_stats', ct.show_stats !== false, 'Afficher les chiffres (clients, note moyenne, pièces garanties)') : ''}
-        ${f.includes('show_modes') ? `<div style="margin:6px 0 14px">${sw('show_modes', ct.show_modes !== false, 'Afficher les modes de livraison (zones et tarifs de la rubrique Livraison)')}</div>` : ''}
-        <div id="bxImg"></div><div id="bxItems"></div><div id="bxArtists"></div></form>`,
-        `<button class="btn" data-x>Annuler</button><a class="btn" href="${esc(sitePreviewUrl('#/'))}" target="_blank" rel="noopener" id="bpv">${icon('eye')} Aperçu</a><button class="btn btn-primary" id="bsave">Enregistrer dans le brouillon</button>`);
+        <div id="bxItems"></div><div id="bxArtists"></div></form>`,
+        `<button class="btn" data-x>Annuler</button><button class="btn" id="bpv">${icon('eye')} Aperçu</button><button class="btn btn-primary" id="bsave">Enregistrer dans le brouillon</button>`);
       d.querySelector('[data-x]').onclick = closeDrawer;
-      if (f.includes('image_url')) $('#bxImg', d).appendChild(imagePicker('Image de la section (facultative)', ct.image_url || '', 'section', u => { ct.image_url = u; }, { help: 'Affichée sous le texte d’introduction.' }));
-      if (f.includes('items')) itemsEditor($('#bxItems', d), b.id === 'strip' ? 'strip' : 'cards', ct, dflt);
+      if (f.includes('items')) itemsEditor($('#bxItems', d), b.id === 'strip' ? 'strip' : b.id === 'livraison' ? 'icons' : 'cards', ct, dflt, doc.icons);
       let artists = null;
       if (f.includes('artists')) artists = await artistsEditor($('#bxArtists', d), ct);
       const collect = () => {
         const o = formData($('#bf', d));
         for (const k of ['eyebrow', 'heading', 'text', 'button_text', 'button_link', 'button2_text', 'button2_link']) if (f.includes(k)) ct[k] = (o[k] || '').trim();
         if (f.includes('show_stats')) ct.show_stats = o.show_stats;
-        if (f.includes('show_modes')) ct.show_modes = o.show_modes;
         if (artists) ct.artists = artists();
         return ct;
       };
-      const persist = async (btn, then) => busy(btn, async () => { b.content = collect(); try { doc = await siteDoc.save('layout', { blocks }); toast('Enregistré dans le brouillon. Vérifiez avec « Aperçu » puis publiez.'); then?.(); } catch (e) { fail(e); } });
-      $('#bsave', d).onclick = e => persist(e.currentTarget, () => { closeDrawer(); load(); });
-      $('#bpv', d).onclick = async e => { e.preventDefault(); const w = window.open('about:blank', '_blank'); b.content = collect(); try { doc = await siteDoc.save('layout', { blocks }); if (w) w.location = sitePreviewUrl('#/'); } catch (er) { w?.close(); fail(er); } };
+      $('#bsave', d).onclick = e => busy(e.currentTarget, async () => { b.content = collect(); try { doc = await siteDoc.save('layout', { blocks }); toast('Enregistré dans le brouillon. Vérifiez avec « Aperçu » puis publiez.'); closeDrawer(); load(); } catch (er) { fail(er); } });
+      $('#bpv', d).onclick = () => {
+        let pv = $('#bxPv', d);
+        if (!pv) { pv = document.createElement('div'); pv.id = 'bxPv'; pv.style.marginTop = '18px'; $('#bf', d).after(pv); d.classList.add('drawer-wide'); this_lp = livePreview(pv, b.id, { height: 520 }); $('#bf', d).addEventListener('input', () => { clearTimeout(pvT); pvT = setTimeout(sendPv, 250); }); d.addEventListener('click', () => { clearTimeout(pvT); pvT = setTimeout(sendPv, 250); }); }
+        sendPv(); pv.scrollIntoView({ behavior: 'smooth' });
+      };
+      let this_lp = null, pvT;
+      const sendPv = () => { if (!this_lp) return; const blk = { ...b, content: collect() }; const used = {}; for (const it of blk.content.items || []) if (it.icon && doc.icons[it.icon]) used[it.icon] = doc.icons[it.icon][1]; this_lp.send({ block: blk, icons: used }); };
     };
     await load();
   }
-  function itemsEditor(holder, mode, ct, dflt) {
+  function itemsEditor(holder, mode, ct, dflt, icons) {
     let items = structuredClone(ct.items || dflt.items || []);
     if (mode === 'strip' && !ct.items) items = [];
+    const iconSel = (v) => `<div class="ic-pick"><span class="ic-pv"><svg viewBox="0 0 24 24">${icons?.[v]?.[1] || ''}</svg></span><select data-k="icon">${Object.entries(icons || {}).map(([k, [l]]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
     const draw = () => {
-      holder.innerHTML = `<div class="section-title">${mode === 'strip' ? 'Messages du bandeau' : 'Informations affichées'}</div>${mode === 'strip' && !items.length ? '<p class="muted small">Messages d’origine conservés. Ajoutez des messages pour les remplacer.</p>' : ''}
-        <div class="items-list">${items.map((x, i) => `<div class="item-row" data-i="${i}">${mode === 'strip' ? `<input type="text" data-k="text" maxlength="80" value="${esc(typeof x === 'string' ? x : x.text || '')}">` : `<div class="item-fields"><input type="text" data-k="title" maxlength="80" placeholder="Titre (ex. Zones desservies)" value="${esc(x.title || '')}"><textarea data-k="text" maxlength="300" placeholder="Texte">${esc(x.text || '')}</textarea></div>`}<div class="item-ops"><button type="button" class="icon-btn" data-up ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button type="button" class="icon-btn" data-down ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button type="button" class="icon-btn" data-del aria-label="Retirer">${icon('trash')}</button></div></div>`).join('')}</div>
-        <button type="button" class="btn btn-sm" data-add ${items.length >= 12 ? 'disabled' : ''}>${icon('plus')} Ajouter ${mode === 'strip' ? 'un message' : 'une information'}</button>${mode !== 'strip' ? '<p class="help" style="margin-top:8px">N’indiquez que des engagements réels de la boutique (délais, zones, garanties effectivement proposées).</p>' : ''}`;
-      const sync = () => { items = $$('.item-row', holder).map(r => mode === 'strip' ? r.querySelector('[data-k=text]').value : { title: r.querySelector('[data-k=title]').value, text: r.querySelector('[data-k=text]').value }); ct.items = items; };
-      holder.oninput = sync;
+      holder.innerHTML = `<div class="section-title">${mode === 'strip' ? 'Messages du bandeau' : mode === 'icons' ? 'Icônes, titres et descriptions' : 'Informations affichées'}</div>${mode === 'strip' && !items.length ? '<p class="muted small">Messages d’origine conservés. Ajoutez des messages pour les remplacer.</p>' : ''}
+        <div class="items-list">${items.map((x, i) => `<div class="item-row" data-i="${i}">${mode === 'strip' ? `<input type="text" data-k="text" maxlength="80" value="${esc(typeof x === 'string' ? x : x.text || '')}">` : `<div class="item-fields">${mode === 'icons' ? iconSel(x.icon || 'livraison') : ''}<input type="text" data-k="title" maxlength="80" placeholder="Titre (ex. LIVRAISON)" value="${esc(x.title || '')}"><textarea data-k="text" maxlength="300" placeholder="Description courte">${esc(x.text || '')}</textarea></div>`}<div class="item-ops"><button type="button" class="icon-btn" data-up ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button type="button" class="icon-btn" data-down ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button type="button" class="icon-btn" data-del aria-label="Retirer">${icon('trash')}</button></div></div>`).join('')}</div>
+        <button type="button" class="btn btn-sm" data-add ${items.length >= (mode === 'icons' ? 6 : 12) ? 'disabled' : ''}>${icon('plus')} Ajouter ${mode === 'strip' ? 'un message' : mode === 'icons' ? 'une icône' : 'une information'}</button>${mode !== 'strip' ? '<p class="help" style="margin-top:8px">N’indiquez que des engagements réels de la boutique. Quatre éléments donnent l’alignement le plus équilibré.</p>' : ''}`;
+      const sync = () => { items = $$('.item-row', holder).map(r => mode === 'strip' ? r.querySelector('[data-k=text]').value : { ...(mode === 'icons' ? { icon: r.querySelector('[data-k=icon]').value } : {}), title: r.querySelector('[data-k=title]').value, text: r.querySelector('[data-k=text]').value }); ct.items = items; };
+      holder.oninput = holder.onchange = e => { if (e.target.dataset.k === 'icon') e.target.closest('.ic-pick').querySelector('.ic-pv').innerHTML = `<svg viewBox="0 0 24 24">${icons?.[e.target.value]?.[1] || ''}</svg>`; sync(); };
       $$('.item-row', holder).forEach(r => { const i = Number(r.dataset.i);
         r.querySelector('[data-up]').onclick = () => { sync(); [items[i - 1], items[i]] = [items[i], items[i - 1]]; ct.items = items; draw(); };
         r.querySelector('[data-down]').onclick = () => { sync(); [items[i + 1], items[i]] = [items[i], items[i + 1]]; ct.items = items; draw(); };
         r.querySelector('[data-del]').onclick = () => { sync(); items.splice(i, 1); ct.items = items; draw(); };
       });
-      holder.querySelector('[data-add]').onclick = () => { sync(); items.push(mode === 'strip' ? '' : { title: '', text: '' }); ct.items = items; draw(); };
+      holder.querySelector('[data-add]').onclick = () => { sync(); items.push(mode === 'strip' ? '' : mode === 'icons' ? { icon: 'etoile', title: '', text: '' } : { title: '', text: '' }); ct.items = items; draw(); };
     };
     draw();
+  }
+
+  // ----- Produits › Sections : Sélection et Communauté
+  function productsTabs(cur) {
+    return `<div class="tabs"><button class="${cur === 'catalog' ? 'on' : ''}" onclick="location.hash='#/products'">Catalogue</button><button class="${cur === 'selection' ? 'on' : ''}" onclick="location.hash='#/products/selection'">Sections › Sélection</button><button class="${cur === 'community' ? 'on' : ''}" onclick="location.hash='#/products/community'">Sections › Communauté</button></div>`;
+  }
+  const starsHtml = r => r ? `<span class="m-stars" aria-label="${r} sur 5">★ ${String(r).replace('.', ',')}/5</span>` : '';
+  function productChip(p) {
+    if (!p) return '<div class="m-chip empty">Aucun produit associé</div>';
+    return `<div class="m-chip">${p.cover ? `<img src="${esc(p.cover)}" alt="">` : '<span class="ph"></span>'}<span><b>${esc(p.name)}</b><small>${esc((p.description || p.category || '').slice(0, 70))}</small></span><em>${money(p.price)}</em></div>`;
+  }
+  // Fiche produit telle que le site la reçoit (mêmes champs que l'API publique) : pour l'aperçu en direct.
+  const productForSite = p => p && p.published !== false ? { slug: p.slug, name: p.name, price: Number(p.price) || 0, old_price: p.old_price == null ? null : Number(p.old_price), image: p.cover || null, info: (() => { const t = String(p.description || '').replace(/\s+/g, ' ').trim(); return t.length > 90 ? t.slice(0, 88).trimEnd() + '…' : (t || p.category || ''); })() } : null;
+  function pickProduct(products, current) {
+    return new Promise(res => {
+      const d = document.createElement('div'); d.className = 'overlay'; d.style.zIndex = 96;
+      const m = document.createElement('div'); m.className = 'modal modal-wide'; m.setAttribute('role', 'dialog');
+      m.innerHTML = `<h3>Sélectionner un produit</h3><div class="search" style="margin-bottom:12px">${icon('search')}<input type="search" id="ppq" placeholder="Rechercher par nom ou catégorie"></div><div class="pp-list" id="ppl"></div><div class="actions"><button class="btn" data-a="no">Annuler</button></div>`;
+      const done = v => { d.remove(); m.remove(); res(v); };
+      const list = q => {
+        const rows = products.filter(p => p.published !== false && (!q || `${p.name} ${p.category || ''} ${(p.categories || []).join(' ')}`.toLowerCase().includes(q)));
+        m.querySelector('#ppl').innerHTML = rows.map(p => `<button type="button" class="pp-item ${p.id === current ? 'on' : ''}" data-id="${p.id}">${p.cover ? `<img src="${esc(p.cover)}" alt="" loading="lazy">` : '<span class="ph"></span>'}<span><b>${esc(p.name)}</b><small>${esc(p.category || '')}</small></span><em>${money(p.price)}</em></button>`).join('') || '<p class="muted">Aucun produit visible ne correspond.</p>';
+        m.querySelectorAll('.pp-item').forEach(b => b.onclick = () => done(b.dataset.id));
+      };
+      m.querySelector('#ppq').oninput = e => list(e.target.value.trim().toLowerCase());
+      d.onclick = () => done(null); m.querySelector('[data-a=no]').onclick = () => done(null);
+      document.body.append(d, m); list(''); m.querySelector('#ppq').focus();
+    });
+  }
+  async function managedPage(el, kind) {
+    const isSel = kind === 'selection';
+    let doc, items, products = [];
+    const blockId = isSel ? 'vitrine' : 'reseau';
+    const load = async () => {
+      [doc, products] = await Promise.all([siteDoc.get(kind), isSel ? api('products') : Promise.resolve([])]);
+      items = structuredClone(doc.draft.items || []);
+      draw();
+    };
+    const byId = id => products.find(p => p.id === id);
+    const save = async msg => { try { doc = await siteDoc.save(kind, { items }); items = structuredClone(doc.draft.items); draw(); toast(msg); } catch (e) { fail(e); await load(); } };
+    const draw = () => {
+      el.innerHTML = `${productsTabs(kind)}<div id="dbar"></div>
+        <div class="card" style="margin-bottom:16px"><p style="margin:0">${isSel ? 'Grandes photos d’une personne portant un bijou, avec un commentaire, une note réelle facultative et un produit du catalogue. Le nom, la photo et le prix du produit sont lus dans le catalogue à chaque affichage.' : 'Photos de personnes, d’artistes ou de membres de la communauté portant les bijoux 221 LUXURY. Un clic sur une photo ouvre son compte Instagram (nouvel onglet).'}</p><p class="muted small" style="margin:8px 0 0">Section affichée sur l’accueil ${isSel ? 'après la vidéo « Notre maison », avant les artistes' : 'après « Pourquoi nous choisir ? »'} — uniquement s’il existe au moins ${isSel ? 'une publication active' : 'une photo active'}. Titre et apparence : Sections › Page d’accueil.</p></div>
+        <div class="mg-head"><strong>${items.length} ${isSel ? 'publication(s)' : 'photo(s)'}</strong><span class="muted small">${items.filter(x => x.active && x.photo).length} active(s)</span><span style="flex:1"></span><button class="btn btn-primary" id="mgNew">${icon('plus')} ${isSel ? 'Nouvelle publication' : 'Ajouter une photo'}</button></div>
+        <div class="${isSel ? 'mg-list' : 'mg-grid'}" id="mgList">${items.map((x, i) => isSel ? `<div class="mg-card ${x.active ? '' : 'off'}" data-i="${i}" draggable="true">
+            <div class="mg-photo">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : '<span class="muted small">Sans photo</span>'}</div>
+            <div class="mg-body"><div class="mg-line"><strong>${esc(x.name || 'Sans nom')}</strong>${x.date ? `<span class="muted small">${esc(x.date.split('-').reverse().join('/'))}</span>` : ''}</div>${x.rating || x.reviews ? `<div>${starsHtml(x.rating)}${x.reviews ? `<span class="muted small"> (${x.reviews} évaluation${x.reviews > 1 ? 's' : ''})</span>` : ''}</div>` : ''}<p>${esc((x.comment || '').slice(0, 140))}</p>${productChip(byId(x.product_id))}${x.product_id && !byId(x.product_id) ? '<p class="small" style="color:var(--warn)">Le produit associé n’existe plus ou est masqué : la fiche n’est pas affichée.</p>' : ''}
+            <div class="mg-actions">${x.active && x.photo ? badge('ok', 'Active') : badge('kind', 'Désactivée')}<span style="flex:1"></span><button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button class="btn btn-sm" data-ed>${icon('edit')} Modifier</button><button class="btn btn-sm" data-tg>${icon(x.active ? 'eyeoff' : 'eye')} ${x.active ? 'Désactiver' : 'Activer'}</button><button class="icon-btn" data-rm aria-label="Supprimer">${icon('trash')}</button></div></div></div>`
+          : `<div class="mg-tile ${x.active ? '' : 'off'}" data-i="${i}" draggable="true"><div class="mg-photo">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : '<span class="muted small">Sans photo</span>'}</div><div class="mg-tile-body"><strong>${esc(x.name || 'Sans nom')}</strong>${x.instagram ? `<a class="small" href="${esc(x.instagram)}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>` : '<span class="small muted">Sans lien Instagram</span>'}<div class="mg-actions">${x.active && x.photo ? badge('ok', 'Active') : badge('kind', 'Désactivée')}<span style="flex:1"></span><button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button class="icon-btn" data-ed aria-label="Modifier">${icon('edit')}</button><button class="icon-btn" data-tg aria-label="${x.active ? 'Désactiver' : 'Activer'}">${icon(x.active ? 'eyeoff' : 'eye')}</button><button class="icon-btn" data-rm aria-label="Supprimer">${icon('trash')}</button></div></div></div>`).join('') || `<div class="card">${empty(isSel ? 'Aucune publication' : 'Aucune photo', isSel ? 'Ajoutez une première publication : tant qu’aucune n’est active, la section reste invisible sur le site.' : 'Ajoutez une première photo : tant qu’aucune n’est active, la section reste invisible sur le site.', 'products')}</div>`}</div>`;
+      draftBar($('#dbar', el), doc, kind, load, '#/');
+      const pv = $('[data-db=preview]', el); if (pv) pv.setAttribute('href', sitePreviewUrl('#/', blockId));
+      $('#mgNew', el).onclick = () => edit(null);
+      $$('[data-i]', el).forEach(r => {
+        const i = Number(r.dataset.i), x = items[i];
+        r.querySelector('[data-ed]').onclick = () => edit(i);
+        r.querySelector('[data-tg]').onclick = () => { if (!x.active && !x.photo) return toast('Ajoutez une photo avant d’activer.', true); x.active = !x.active; save(x.active ? 'Activée (brouillon).' : 'Désactivée (brouillon) : ses informations sont conservées.'); };
+        r.querySelector('[data-rm]').onclick = async () => { if (!await confirmBox(`Supprimer « ${x.name || (isSel ? 'cette publication' : 'cette photo')} » ?`, 'Suppression définitive du brouillon (la version publiée reste en ligne jusqu’à la prochaine publication). Pour la retirer temporairement, désactivez-la plutôt.', { ok: 'Supprimer' })) return; items.splice(i, 1); save('Supprimée du brouillon.'); };
+        r.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const j = i + Number(b.dataset.mv); [items[i], items[j]] = [items[j], items[i]]; save('Ordre enregistré (brouillon).'); });
+        r.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', String(i)); r.classList.add('dragging'); });
+        r.addEventListener('dragend', () => r.classList.remove('dragging'));
+        r.addEventListener('dragover', e => e.preventDefault());
+        r.addEventListener('drop', e => { e.preventDefault(); const from = Number(e.dataTransfer.getData('text/plain')); if (Number.isNaN(from) || from === i) return; const [m] = items.splice(from, 1); items.splice(i, 0, m); save('Ordre enregistré (brouillon).'); });
+      });
+    };
+    const edit = (idx) => {
+      const isNew = idx == null;
+      const x = isNew ? { id: 'n' + Date.now().toString(36), active: true } : structuredClone(items[idx]);
+      const d = drawer(isNew ? (isSel ? 'Nouvelle publication' : 'Nouvelle photo') : 'Modifier', `<form id="mgf"><div id="mgImg"></div>
+        ${field(isSel ? 'Nom ou identifiant' : 'Nom ou identifiant (@…)', `<input type="text" name="name" maxlength="60" value="${esc(x.name || '')}" placeholder="${isSel ? 'Ex. @awa.dk ou Awa D.' : 'Ex. @221__luxury'}">`)}
+        ${isSel ? `<div class="row">${field('Date (facultative)', `<input type="date" name="date" value="${esc(x.date || '')}">`)}${field('Note en étoiles (facultative)', `<select name="rating"><option value="">Sans note</option>${[5, 4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1].map(v => `<option value="${v}" ${Number(x.rating) === v ? 'selected' : ''}>${v} / 5</option>`).join('')}</select>`)}</div>
+          ${field('Nombre d’évaluations (facultatif)', `<input type="number" name="reviews" min="1" step="1" value="${x.reviews ?? ''}" inputmode="numeric">`, 'Uniquement s’il existe réellement : n’inventez ni note ni avis.')}
+          ${field('Commentaire ou description', `<textarea name="comment" maxlength="500">${esc(x.comment || '')}</textarea>`)}
+          <div class="section-title">Produit associé</div><div id="mgProd"></div>`
+        : `${field('Petite description (facultative)', `<input type="text" name="description" maxlength="200" value="${esc(x.description || '')}">`)}
+          ${field('Lien Instagram', `<input type="text" name="instagram" value="${esc(x.instagram || '')}" placeholder="https://www.instagram.com/compte/ ou @compte">`, 'Vérifié à l’enregistrement ; s’ouvre dans un nouvel onglet sur le site.')}<div id="igTest"></div>`}
+        <div style="margin-top:12px">${sw('active', x.active !== false, isSel ? 'Publication active (affichée après publication)' : 'Photo active (affichée après publication)')}</div></form><div id="mgPv" style="margin-top:16px"></div>`,
+        `<button class="btn" data-x>Annuler</button><button class="btn" id="mgPvB">${icon('eye')} Aperçu réel</button><button class="btn btn-primary" id="mgSave">Enregistrer dans le brouillon</button>`);
+      d.querySelector('[data-x]').onclick = closeDrawer;
+      $('#mgImg', d).appendChild(imagePicker(isSel ? 'Grande photographie *' : 'Photographie *', x.photo || '', kind, u => { x.photo = u; sendPv(); }, { help: 'Portrait (4:5) recommandé. La photo n’est jamais déformée : elle est cadrée.' }));
+      const drawProd = () => {
+        const p = byId(x.product_id);
+        $('#mgProd', d).innerHTML = `${productChip(p)}<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn btn-sm btn-primary" data-pick>${icon('products')} ${p ? 'Remplacer le produit' : 'Sélectionner un produit'}</button>${p ? `<button type="button" class="btn btn-sm" data-unpick>${icon('trash')} Retirer</button>` : ''}</div><p class="help">Photo principale, nom, prix et informations sont repris automatiquement du catalogue, toujours à jour.</p>`;
+        $('#mgProd [data-pick]', d).onclick = async () => { const id = await pickProduct(products, x.product_id); if (id) { x.product_id = id; drawProd(); sendPv(); } };
+        $('#mgProd [data-unpick]', d)?.addEventListener('click', () => { x.product_id = null; drawProd(); sendPv(); });
+      };
+      if (isSel) drawProd();
+      const igBox = $('#igTest', d);
+      const igCheck = () => {
+        if (!igBox) return;
+        let v = (d.querySelector('[name=instagram]').value || '').trim();
+        if (/^@?[A-Za-z0-9._]{1,30}$/.test(v)) v = `https://www.instagram.com/${v.replace(/^@/, '')}/`;
+        const ok = /^https:\/\/(www\.)?instagram\.com\/[A-Za-z0-9._]{1,30}\/?(\?[^\s<>"']*)?$/.test(v);
+        igBox.innerHTML = !v ? '' : ok ? `<p class="small" style="color:var(--ok)">Lien valide : <a href="${esc(v)}" target="_blank" rel="noopener noreferrer">${esc(v)}</a></p>` : '<p class="small" style="color:var(--danger)">Ce n’est pas un lien Instagram valide.</p>';
+      };
+      d.querySelector('[name=instagram]')?.addEventListener('input', igCheck); igCheck();
+      const collect = () => {
+        const o = formData($('#mgf', d));
+        x.name = o.name.trim(); x.active = o.active;
+        if (isSel) { x.date = o.date || ''; x.rating = o.rating ? Number(o.rating) : null; x.reviews = o.reviews || null; x.comment = o.comment.trim(); }
+        else { x.description = o.description.trim(); x.instagram = o.instagram.trim(); }
+        return x;
+      };
+      let lp = null, pvT;
+      const sendPv = () => { if (!lp) return; const it = { ...collect(), active: true }; const msg = isSel ? { selection: { items: it.photo ? [{ ...it, product: productForSite(byId(it.product_id)) }] : [] } } : { community: { items: it.photo ? [it] : [] } }; lp.send(msg); };
+      $('#mgPvB', d).onclick = () => { if (!lp) { d.classList.add('drawer-wide'); lp = livePreview($('#mgPv', d), blockId, { height: 560 }); $('#mgf', d).addEventListener('input', () => { clearTimeout(pvT); pvT = setTimeout(sendPv, 250); }); } sendPv(); $('#mgPv', d).scrollIntoView({ behavior: 'smooth' }); };
+      $('#mgSave', d).onclick = e => busy(e.currentTarget, async () => {
+        collect();
+        if (x.active && !x.photo) return toast('Ajoutez une photo, ou décochez « active ».', true);
+        if (isNew) items.push(x); else items[idx] = x;
+        try { doc = await siteDoc.save(kind, { items }); items = structuredClone(doc.draft.items); toast('Enregistré dans le brouillon (non publié).'); closeDrawer(); draw(); }
+        catch (er) { if (isNew) items.pop(); else items[idx] = structuredClone(doc.draft.items[idx]); fail(er); }
+      });
+    };
+    await load();
   }
   async function artistsEditor(holder, ct) {
     let list = structuredClone(ct.artists || []);

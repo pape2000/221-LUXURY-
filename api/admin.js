@@ -387,7 +387,7 @@ async function putDelivery(body) {
 }
 
 // ---------------------------------------------------------------- documents du site (mise en page, polices, identité)
-const DOC_LABEL = { layout: 'la mise en page de l’accueil', typography: 'les polices d’écriture', identity: 'les détails du site web' };
+const DOC_LABEL = { layout: 'la mise en page de l’accueil', typography: 'les polices d’écriture', identity: 'les détails du site web', selection: 'les publications « Sélection »', community: 'les photos « Communauté »' };
 function siteDocName(name) {
   if (!site.DOCS.includes(name)) throw new HttpError(404, 'NOT_FOUND', 'Document inconnu.');
   return name;
@@ -411,6 +411,13 @@ async function getSiteDoc(name) {
     out.catalog = site.NATIVE_BLOCKS;
     out.custom = secs.filter(x => x.placement !== 'shop_top');
     out.defaults = site.DEFAULT_CONTENT;
+    out.icons = site.ICONS;
+    out.fonts = site.FONTS;
+    // Contenu des sections gérées dans Produits › Sections (pour les vignettes et l'état « à compléter »).
+    const extra = await db.rest(`mgr_settings?select=key,value&store_id=eq.${s.id}&key=in.(site.selection.draft,site.selection,site.community.draft,site.community)`);
+    const ex = Object.fromEntries(extra.map(r => [r.key, r.value]));
+    const count = (n) => { const d = ex[`site.${n}.draft`] || ex[`site.${n}`]; const p = ex[`site.${n}`]; const act = v => (v?.items || []).filter(x => x.active && x.photo); return { draft: act(d).length, published: act(p).length, photos: act(d).slice(0, 3).map(x => x.photo) }; };
+    out.managed = { selection: count('selection'), community: count('community') };
   }
   if (name === 'typography') { out.fonts = site.FONTS; out.zones = site.TYPO_ZONES; }
   if (name === 'identity') out.fields = site.IDENTITY_FIELDS;
@@ -454,7 +461,7 @@ async function uploadSiteMedia(body) {
   if (m[2] === 'svg+xml') throw new HttpError(400, 'VALIDATION', 'Les images SVG ne sont pas acceptées (sécurité). Utilisez PNG ou WebP.');
   const buf = Buffer.from(m[3], 'base64');
   if (buf.length > 3_500_000) throw new HttpError(413, 'IMAGE_TOO_LARGE', 'Image trop lourde (3,5 Mo maximum après compression).');
-  const kind = ['logo', 'favicon', 'artist', 'section'].includes(body.kind) ? body.kind : 'section';
+  const kind = ['logo', 'favicon', 'artist', 'section', 'selection', 'community'].includes(body.kind) ? body.kind : 'section';
   const ext = { jpeg: 'jpg', 'x-icon': 'ico', 'vnd.microsoft.icon': 'ico' }[m[2]] || m[2];
   const path = `${s.id}/site/${kind}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
   const url = await db.uploadImage(path, buf, m[1]);

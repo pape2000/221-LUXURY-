@@ -368,6 +368,7 @@
     setText(el.querySelector('.eyebrow'), c.eyebrow);
     if (id !== 'hero') setText(el.querySelector('h2, .display-2'), c.heading);
     if (id !== 'hero') setText(el.querySelector(BLOCK_TEXT[id] || 'p.lede'), c.text);
+    if (id === 'vitrine' || id === 'reseau') { var lp = el.querySelector('p.lede'); if (lp) lp.hidden = !c.text; }
     if (id === 'hero') {
       var hb = el.querySelectorAll('.hero-cta .btn');
       setLink(hb[0], c.button_text, c.button_link); setLink(hb[1], c.button2_text, c.button2_link);
@@ -384,7 +385,9 @@
       }
     }
     if (id === 'pourquoi') return renderArtists(el, c);
-    if (id === 'livraison') renderDeliveryBlock(el, c);
+    if (id === 'livraison') return renderAssure(el, c);
+    if (id === 'vitrine') return renderSelection(el, c);
+    if (id === 'reseau') return renderCommunity(el, c);
     return true;
   }
   function renderArtists(el, c) {
@@ -413,40 +416,125 @@
     try { if (typeof window.__221LuxuryMoney === 'function') return window.__221LuxuryMoney(n); } catch (e) {}
     return money(n);
   }
-  function renderDeliveryBlock(el, c) {
-    var modesBox = el.querySelector('#luxDeliveryModes');
-    if (modesBox) {
-      var modes = c.show_modes === false ? [] : ((config && config.deliveryModes) || []);
-      var msig = JSON.stringify(modes) + '|' + priceText(1000) + '|' + document.documentElement.lang;
-      if (modesBox.dataset.luxSig !== msig) {
-        modesBox.innerHTML = modes.map(function (m) {
-          var zones = (m.zones || []).join(', ');
-          return '<div class="lux-mode"><b>' + esc(m.label) + '</b><em>' + esc(priceText(m.price)) + '</em>' +
-            ((m.description || zones) ? '<span>' + esc(m.description || '') + (zones && (m.description || '').indexOf(zones) < 0 ? (m.description ? ' · ' : '') + esc(zones) : '') + '</span>' : '') + '</div>';
-        }).join('');
-        modesBox.dataset.luxSig = msig;
-      }
+  var ig = '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.3" cy="6.7" r=".6"/></svg>';
+  function iconSvg(key) { var p = config && config.site && config.site.icons && config.site.icons[key]; return p ? '<svg viewBox="0 0 24 24">' + p + '</svg>' : ''; }
+  function renderAssure(el, c) {
+    var head = el.querySelector('.lux-assure-head');
+    if (head) {
+      head.hidden = !(c.eyebrow || c.heading);
+      setText(head.querySelector('.eyebrow'), c.eyebrow); setText(head.querySelector('h2'), c.heading);
     }
-    var items = el.querySelector('#luxDeliveryItems');
-    if (items && Array.isArray(c.items)) {
-      var isig = JSON.stringify(c.items);
-      if (items.dataset.luxSig !== isig) {
-        items.innerHTML = c.items.map(function (x) { return '<li><strong>' + esc(x.title) + '</strong><span>' + esc(x.text) + '</span></li>'; }).join('');
-        items.dataset.luxSig = isig;
-        items.classList.toggle('lux-off', !c.items.length);
+    var list = el.querySelector('#luxAssureList');
+    if (list && Array.isArray(c.items)) {
+      var sig = JSON.stringify(c.items);
+      if (list.dataset.luxSig !== sig) {
+        list.innerHTML = c.items.map(function (x) { return '<li class="lux-assure-item"><span class="lux-assure-icon" aria-hidden="true">' + iconSvg(x.icon) + '</span>' + (x.title ? '<strong>' + esc(x.title) + '</strong>' : '') + (x.text ? '<span class="lux-assure-text">' + esc(x.text) + '</span>' : '') + '</li>'; }).join('');
+        list.style.setProperty('--lux-assure-cols', String(Math.min(4, Math.max(1, c.items.length))));
+        list.dataset.luxSig = sig;
       }
+      return c.items.length > 0;
     }
-    var fig = el.querySelector('.lux-delivery-media');
-    if (fig) {
-      var src = safeUrl(c.image_url);
-      fig.hidden = !src;
-      var img = fig.querySelector('img');
-      if (src && img.getAttribute('src') !== src) img.setAttribute('src', src);
+    return true;
+  }
+  function stars(r) {
+    var out = '';
+    for (var i = 1; i <= 5; i++) {
+      var fill = r >= i ? 1 : r >= i - .5 ? .5 : 0;
+      out += '<svg viewBox="0 0 24 24" aria-hidden="true"><defs><linearGradient id="ls' + i + '-' + fill + '"><stop offset="' + (fill * 100) + '%" stop-color="currentColor"/><stop offset="' + (fill * 100) + '%" stop-color="transparent"/></linearGradient></defs><path d="m12 3.2 2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17l-5.4 2.9 1.1-6.1-4.5-4.2 6.1-.8z" fill="url(#ls' + i + '-' + fill + ')" stroke="currentColor" stroke-width="1.2"/></svg>';
+    }
+    return out;
+  }
+  function fdateShort(d) { try { return new Date(d + 'T12:00:00Z').toLocaleDateString(document.documentElement.lang === 'en' ? 'en-GB' : 'fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }); } catch (e) { return d; } }
+  function renderSelection(el, c) {
+    var items = (config && config.site && config.site.selection && config.site.selection.items) || [];
+    var box = el.querySelector('#luxSelList');
+    if (!box) return false;
+    var sig = JSON.stringify(items) + '|' + priceText(1000) + '|' + document.documentElement.lang;
+    if (box.dataset.luxSig !== sig) {
+      box.innerHTML = items.map(function (x) {
+        var p = x.product;
+        var prod = p ? '<a class="lux-sel-product" href="#/product?id=' + encodeURIComponent(p.slug) + '" aria-label="Voir le produit ' + esc(p.name) + '">' + (safeUrl(p.image) ? '<img src="' + esc(safeUrl(p.image)) + '" alt="" loading="lazy" decoding="async">' : '<span class="ph"></span>') + '<span style="min-width:0"><b>' + esc(p.name) + '</b>' + (p.info ? '<span>' + esc(p.info) + '</span>' : '') + '</span><em>' + esc(priceText(p.price)) + (p.old_price && p.old_price > p.price ? '<s>' + esc(priceText(p.old_price)) + '</s>' : '') + '</em></a>' : '';
+        return '<article class="lux-sel-card" data-item="' + esc(x.id) + '"><figure class="lux-sel-photo"><img src="' + esc(safeUrl(x.photo)) + '" alt="' + esc(x.name || '') + '" loading="lazy" decoding="async"></figure><div class="lux-sel-body">' +
+          ((x.name || x.date) ? '<div class="lux-sel-meta"><span class="lux-sel-name">' + esc(x.name || '') + '</span>' + (x.date ? '<span class="lux-sel-date">' + esc(fdateShort(x.date)) + '</span>' : '') + '</div>' : '') +
+          (x.rating ? '<div class="lux-stars" aria-label="' + x.rating + ' sur 5">' + stars(x.rating) + (x.reviews ? '<small>(' + x.reviews + ')</small>' : '') + '</div>' : '') +
+          (x.comment ? '<p class="lux-sel-comment">' + esc(x.comment).replace(/\n/g, '<br>') + '</p>' : '') + prod + '</div></article>';
+      }).join('');
+      box.classList.toggle('few', items.length <= 3);
+      box.style.setProperty('--lux-sel-n', String(Math.max(1, items.length)));
+      box.dataset.luxSig = sig;
+    }
+    return items.length > 0;
+  }
+  function renderCommunity(el, c) {
+    var items = (config && config.site && config.site.community && config.site.community.items) || [];
+    var box = el.querySelector('#luxComList');
+    if (!box) return false;
+    var sig = JSON.stringify(items);
+    if (box.dataset.luxSig !== sig) {
+      // Mosaïque sans trou : une grande photo par groupe complet de 5 (en alternance à gauche et à droite), le reste en carrés égaux.
+      var n = items.length, cls = {}, mode = '';
+      if (n < 5) mode = ' few n' + n;
+      else if (n % 4 === 0 && n % 5) mode = '';
+      else if (n % 3 === 0 && n % 5) mode = ' c3';
+      else {
+        var g = Math.floor(n / 5), r = n % 5;
+        if (r === 1) { g--; r = 6; }
+        for (var k = 0; k < g; k++) cls[k * 5] = k % 2 ? ' big right' : ' big';
+        var rest = r === 6 ? 2 : r; // carrés restants sur la dernière ligne : élargis pour la remplir
+        if (rest === 2) { cls[n - 2] = ' w2'; cls[n - 1] = ' w2'; } else if (rest === 3) cls[n - 3] = ' w2';
+      }
+      box.className = 'lux-com-grid' + mode;
+      box.innerHTML = items.map(function (x, i) {
+        var big = cls[i] || '';
+        var url = /^https:\/\/(www\.)?instagram\.com\/[A-Za-z0-9._]{1,30}\/?(\?[^\s<>"']*)?$/.test(x.instagram || '') ? x.instagram : '';
+        var inner = '<img src="' + esc(safeUrl(x.photo)) + '" alt="' + esc(x.name || 'Communauté 221 LUXURY') + '" loading="lazy" decoding="async">' +
+          ((x.name || x.description) ? '<span class="lux-com-cap">' + (x.name ? '<b>' + (url ? ig : '') + esc(x.name) + '</b>' : '') + (x.description ? '<span>' + esc(x.description) + '</span>' : '') + '</span>' : '');
+        return url ? '<a class="lux-com-item' + big + '" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="' + esc((x.name || 'Instagram') + ' — Voir sur Instagram') + '">' + inner + '</a>' : '<div class="lux-com-item' + big + '">' + inner + '</div>';
+      }).join('');
+      box.dataset.luxSig = sig;
+    }
+    return items.length > 0;
+  }
+  // Apparence propre à chaque section (polices, tailles, épaisseur, espacements, alignement, couleurs).
+  var TITLE_SEL = ':is(h2,.display-2,.lux-artist-name,.promo-band h2,.lux2 h2)';
+  var TEXT_SEL = ':is(p,.lede,.lux-sel-comment,.lux-assure-text,.lux-artist-desc,.split-stats span)';
+  function blockCss(b) {
+    var st = b.style || {}, sel = '[data-lux-block="' + String(b.id).replace(/["\\]/g, '') + '"]', css = '';
+    var stacks = (config.site && config.site.fonts && config.site.fonts.stacks) || {};
+    var safe = function (v) { return String(v).replace(/[;{}<>]/g, ''); };
+    var t = [], x = [];
+    if (st.title_font && stacks[st.title_font]) t.push('font-family:' + safe(stacks[st.title_font]) + '!important');
+    if (st.title_weight) t.push('font-weight:' + Number(st.title_weight) + '!important');
+    if (st.title_color) t.push('color:' + safe(st.title_color) + '!important');
+    if (st.letter != null) t.push('letter-spacing:' + Number(st.letter) + 'em!important');
+    if (st.title_scale) css += sel + ' :is(h2,.display-2){font-size:calc(clamp(2.2rem,4.6vw,3.8rem)*' + Number(st.title_scale) + ')!important}' + sel + ' .lux-artist-name{font-size:calc(clamp(2.6rem,6vw,5rem)*' + Number(st.title_scale) + ')!important}' + sel + ' .lux-assure-item strong{font-size:calc(.8rem*' + Number(st.title_scale) + ')!important}';
+    if (st.text_font && stacks[st.text_font]) x.push('font-family:' + safe(stacks[st.text_font]) + '!important');
+    if (st.text_weight) x.push('font-weight:' + Number(st.text_weight) + '!important');
+    if (st.text_color) x.push('color:' + safe(st.text_color) + '!important');
+    if (st.text_scale) x.push('font-size:calc(.95rem*' + Number(st.text_scale) + ')!important');
+    if (t.length) css += sel + ' ' + TITLE_SEL + ',' + sel + ' .lux-assure-item strong{' + t.join(';') + '}';
+    if (x.length) css += sel + ' ' + TEXT_SEL + '{' + x.join(';') + '}';
+    if (st.eyebrow_color) css += sel + ' .eyebrow{color:' + safe(st.eyebrow_color) + '!important}';
+    if (st.background) css += sel + ',' + sel + ' .lux-delivery-items li{background:' + safe(st.background) + '!important}';
+    if (st.spacing) css += sel + '{padding-top:calc(clamp(3.6rem,7vw,6.5rem)*' + Number(st.spacing) + ')!important;padding-bottom:calc(clamp(3.6rem,7vw,6.5rem)*' + Number(st.spacing) + ')!important}';
+    if (st.align === 'left') css += sel + ' .section-head{text-align:left!important}' + sel + ' .section-head .lede{margin-inline:0!important;text-align:left!important}' + sel + ' .section-head .gold-stroke{margin-inline:0!important}';
+    if (st.align === 'center') css += sel + ' :is(.section-head,.split-copy,.promo-band,.lux-delivery-head){text-align:center!important}' + sel + ' :is(.split-copy,.promo-band) p{margin-inline:auto!important}';
+    return css;
+  }
+  function applyBlockStyles(layout) {
+    var css = (layout && layout.blocks || []).map(blockCss).join('');
+    var el = document.getElementById('lux221-block-styles') || document.head.appendChild(Object.assign(document.createElement('style'), { id: 'lux221-block-styles' }));
+    if (el.textContent !== css) el.textContent = css;
+    var f = config.site && config.site.fonts && config.site.fonts.css;
+    var link = document.getElementById('lux221-block-fonts');
+    if (f && /^https:\/\/fonts\.googleapis\.com\/css2\?/.test(f)) {
+      if (!link) { link = document.createElement('link'); link.id = 'lux221-block-fonts'; link.rel = 'stylesheet'; document.head.appendChild(link); }
+      if (link.getAttribute('href') !== f) link.setAttribute('href', f);
     }
   }
   function toneOf(el) {
     var t = el.matches('.lux-custom-block') ? el.firstElementChild : el;
-    return t && (t.matches('.tone-dark, .hero, .lux2-dark, .lux-delivery')) ? 'dark' : 'light';
+    return t && (t.matches('.tone-dark, .hero, .lux2-dark')) ? 'dark' : t && t.matches('.tone-light') ? 'grey' : 'light';
   }
   function markSeams(home) {
     var prev = null;
@@ -477,14 +565,16 @@
         var html = renderSection(sec, ctx);
         if (!el) { el = document.createElement('div'); el.className = 'lux-custom-block'; el.setAttribute('data-lux-block', b.id); }
         if (el.dataset.luxSig !== html) { el.innerHTML = html; el.dataset.luxSig = html; }
-        el.classList.toggle('lux-off', b.visible === false);
+        el.classList.toggle('lux-off', ISOLATE ? ISOLATE !== b.id : b.visible === false);
       } else {
         el = home.querySelector('[data-lux-block="' + b.id + '"]');
         if (!el) return;
         var shown = applyBlockContent(b.id, el, b.content);
-        if (b.id === 'pourquoi') el.hidden = false;
-        el.classList.toggle('lux-off', b.visible === false || shown === false);
+        if (b.id === 'pourquoi' || b.id === 'vitrine' || b.id === 'reseau') el.hidden = false;
+        el.classList.toggle('lux-off', ISOLATE ? (ISOLATE !== b.id || shown === false) : (b.visible === false || shown === false));
+        if (ISOLATE === b.id && shown === false) emptyNotice(el, b.id);
       }
+      if (ISOLATE && ISOLATE !== b.id) el.classList.add('lux-off');
       ordered.push(el);
     });
     var current = Array.prototype.filter.call(home.children, function (c) { return c.hasAttribute('data-lux-block'); });
@@ -494,7 +584,34 @@
       home.querySelectorAll('video').forEach(function (v) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} });
     }
     markSeams(home);
+    applyBlockStyles(layout);
   }
+  // Aperçu isolé d'une section (gestionnaire) : /?apercu=1&seul=<section>
+  var ISOLATE = PREVIEW ? ((location.search.match(/[?&]seul=([a-z0-9:-]{2,60})/) || [])[1] || '') : '';
+  if (ISOLATE) document.documentElement.classList.add('lux-isolate');
+  function emptyNotice(el, id) {
+    var home = document.getElementById('view-home'); if (!home || document.getElementById('luxEmptyNotice')) return;
+    var n = document.createElement('p'); n.id = 'luxEmptyNotice';
+    n.style.cssText = 'margin:0;padding:80px 24px;text-align:center;font:400 15px/1.6 Arial,sans-serif;color:#5e5e5b;background:#fff';
+    n.textContent = 'Cette section n’a pas encore de contenu actif : elle reste invisible sur le site public.';
+    home.insertBefore(n, home.firstChild);
+  }
+  // Le gestionnaire (même domaine) envoie le brouillon en cours : rendu réel immédiat, rien n'est enregistré.
+  if (PREVIEW) window.addEventListener('message', function (e) {
+    if (e.origin !== location.origin || !e.data || e.data.type !== 'lux221:preview' || !config || !config.site) return;
+    var d = e.data;
+    if (d.block && d.block.id) {
+      var blocks = config.site.layout.blocks;
+      var i = blocks.findIndex(function (b) { return b.id === d.block.id; });
+      if (i >= 0) blocks[i] = d.block; else blocks.push(d.block);
+    }
+    if (d.fonts) config.site.fonts = d.fonts;
+    if (d.icons) config.site.icons = Object.assign({}, config.site.icons, d.icons);
+    if (d.selection) config.site.selection = d.selection;
+    if (d.community) config.site.community = d.community;
+    var n = document.getElementById('luxEmptyNotice'); if (n) n.remove();
+    applySite();
+  });
   function applyTypography(t) {
     var style = document.getElementById('lux221-fonts-vars') || document.head.appendChild(Object.assign(document.createElement('style'), { id: 'lux221-fonts-vars' }));
     if (!t || !t.vars) { style.textContent = ''; return; }
@@ -553,7 +670,7 @@
     }
   }
   function previewBar(allowed) {
-    if (!PREVIEW || document.getElementById('luxPreviewBar')) return;
+    if (!PREVIEW || ISOLATE || document.getElementById('luxPreviewBar')) return;
     var bar = document.createElement('div');
     bar.id = 'luxPreviewBar'; bar.className = 'lux-preview-bar';
     var exit = location.pathname + location.hash;
