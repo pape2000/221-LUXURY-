@@ -8,6 +8,7 @@ import { RESOURCES, THEME_KEYS, SETTINGS_SPEC, pick, coerce, slugify, sanitizeCu
 import { ORDER_STATUSES, canTransition, commissionStatusAfter } from './_lib/pricing.js';
 import { createOrder, deliveryModeList } from './shop.js';
 import { validateModes } from './_lib/delivery.js';
+import * as site from './_lib/site.js';
 
 export const MANAGER_VERSION = '2.0.0';
 const q = db.q;
@@ -383,6 +384,82 @@ async function putDelivery(body) {
   await putSetting('shipping.modes', { modes, updated_at: new Date().toISOString() });
   await logActivity('delivery.update', `Modes de livraison enregistrés (${modes.filter(m => m.active).length} actif(s) sur ${modes.length}).`, { entity: 'delivery' });
   return { modes };
+}
+
+// ---------------------------------------------------------------- documents du site (mise en page, polices, identité)
+const DOC_LABEL = { layout: 'la mise en page de l’accueil', typography: 'les polices d’écriture', identity: 'les détails du site web' };
+function siteDocName(name) {
+  if (!site.DOCS.includes(name)) throw new HttpError(404, 'NOT_FOUND', 'Document inconnu.');
+  return name;
+}
+async function getSiteDoc(name) {
+  siteDocName(name);
+  const s = await db.store();
+  const rows = await db.rest(`mgr_settings?select=key,value,updated_at&store_id=eq.${s.id}&key=in.(site.${name},site.${name}.draft,site.${name}.previous)`);
+  const by = Object.fromEntries(rows.map(r => [r.key, r]));
+  const pub = by[`site.${name}`], draft = by[`site.${name}.draft`], prev = by[`site.${name}.previous`];
+  const published = pub ? pub.value : null;
+  const current = draft ? draft.value : (published || site.EMPTY[name]());
+  const out = {
+    published, draft: current,
+    hasUnpublished: !!draft && JSON.stringify(draft.value) !== JSON.stringify(published),
+    hasPrevious: !!prev, publishedAt: pub?.updated_at || null, savedAt: draft?.updated_at || pub?.updated_at || null
+  };
+  if (name === 'layout') {
+    // Sections personnalisées existantes (bibliothèque) pour les intégrer à l'ordre de la page.
+    const secs = await db.rest(`mgr_sections?select=id,title,template,placement,position,is_active,is_published&store_id=eq.${s.id}&order=placement.asc,position.asc`);
+    out.catalog = site.NATIVE_BLOCKS;
+    out.custom = secs.filter(x => x.placement !== 'shop_top');
+    out.defaults = site.DEFAULT_CONTENT;
+  }
+  if (name === 'typography') { out.fonts = site.FONTS; out.zones = site.TYPO_ZONES; }
+  if (name === 'identity') out.fields = site.IDENTITY_FIELDS;
+  return out;
+}
+async function saveSiteDraft(name, body) {
+  siteDocName(name);
+  const value = site.VALIDATORS[name](body.value);
+  await putSetting(`site.${name}.draft`, value);
+  return getSiteDoc(name);
+}
+async function publishSiteDoc(name) {
+  siteDocName(name);
+  const d = await getSiteDoc(name);
+  const value = site.VALIDATORS[name](d.draft);
+  if (d.published) await putSetting(`site.${name}.previous`, d.published);
+  await putSetting(`site.${name}`, value);
+  await putSetting(`site.${name}.draft`, value);
+  await logActivity(`site.${name}.publish`, `Publication : ${DOC_LABEL[name]}.`, { entity: 'site', entityId: name });
+  return getSiteDoc(name);
+}
+async function discardSiteDraft(name) {
+  siteDocName(name);
+  const d = await getSiteDoc(name);
+  await putSetting(`site.${name}.draft`, d.published || site.EMPTY[name]());
+  return getSiteDoc(name);
+}
+async function revertSiteDoc(name) {
+  siteDocName(name);
+  const prev = await getSetting(`site.${name}.previous`, null);
+  if (!prev) throw new HttpError(409, 'NO_PREVIOUS', 'Aucune version précédente à restaurer.');
+  await putSetting(`site.${name}.draft`, site.VALIDATORS[name](prev));
+  await logActivity(`site.${name}.revert`, `Version précédente restaurée dans le brouillon : ${DOC_LABEL[name]}.`, { entity: 'site', entityId: name });
+  return getSiteDoc(name);
+}
+// Images du site (logo, favicon, artistes, sections) : envoyées dans le stockage existant de la boutique.
+async function uploadSiteMedia(body) {
+  const s = await db.store();
+  const m = /^data:(image\/(png|jpeg|webp|avif|x-icon|vnd\.microsoft\.icon|svg\+xml));base64,(.+)$/.exec(String(body.dataUrl || ''));
+  if (!m) throw new HttpError(400, 'VALIDATION', 'Image PNG, JPEG, WebP, AVIF ou ICO attendue.');
+  if (m[2] === 'svg+xml') throw new HttpError(400, 'VALIDATION', 'Les images SVG ne sont pas acceptées (sécurité). Utilisez PNG ou WebP.');
+  const buf = Buffer.from(m[3], 'base64');
+  if (buf.length > 3_500_000) throw new HttpError(413, 'IMAGE_TOO_LARGE', 'Image trop lourde (3,5 Mo maximum après compression).');
+  const kind = ['logo', 'favicon', 'artist', 'section'].includes(body.kind) ? body.kind : 'section';
+  const ext = { jpeg: 'jpg', 'x-icon': 'ico', 'vnd.microsoft.icon': 'ico' }[m[2]] || m[2];
+  const path = `${s.id}/site/${kind}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+  const url = await db.uploadImage(path, buf, m[1]);
+  await logActivity('site.media', `Image ajoutée pour le site (${kind}).`, { entity: 'site', entityId: kind });
+  return { url };
 }
 
 async function deleteProduct(id) {
@@ -876,7 +953,7 @@ export default async function handler(req, res) {
 
     const session = await requireSession(req);
     if (m !== 'GET') requireSameOrigin(req);
-    const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(m) ? await readJson(req, a === 'products' && (c === 'images' || b === 'import') ? 5_000_000 : 1_000_000) : {};
+    const body = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(m) ? await readJson(req, (a === 'products' && (c === 'images' || b === 'import')) || (a === 'site' && b === 'media') ? 5_000_000 : 1_000_000) : {};
     let out;
 
     if (a === 'health') out = await db.health();
@@ -912,6 +989,12 @@ export default async function handler(req, res) {
     else if (a === 'sections' && b === 'reorder' && m === 'POST') out = await reorderSections(body);
     else if (a === 'sections' && b && c === 'publish' && m === 'POST') out = await publishSection(b, body.publish !== false);
     else if (a === 'sections' && b && c === 'versions' && m === 'GET') out = await sectionVersions(b);
+    else if (a === 'site' && b === 'media' && m === 'POST') out = await uploadSiteMedia(body);
+    else if (a === 'site' && b && !c && m === 'GET') out = await getSiteDoc(b);
+    else if (a === 'site' && b && !c && m === 'PUT') out = await saveSiteDraft(b, body);
+    else if (a === 'site' && b && c === 'publish' && m === 'POST') out = await publishSiteDoc(b);
+    else if (a === 'site' && b && c === 'discard' && m === 'POST') out = await discardSiteDraft(b);
+    else if (a === 'site' && b && c === 'revert' && m === 'POST') out = await revertSiteDoc(b);
     else if (a === 'delivery' && m === 'GET') out = await getDelivery();
     else if (a === 'delivery' && m === 'PUT') out = await putDelivery(body);
     else if (a === 'theme' && !b && m === 'GET') out = await getTheme();

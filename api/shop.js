@@ -1,8 +1,10 @@
 // 221 LUXURY — API publique du site (/api/shop/*) : configuration, visites, codes promo, commandes, paniers.
 // Les montants sont recalculés ici à partir du catalogue enregistré : le navigateur n'est jamais cru sur parole.
 import crypto from 'node:crypto';
-import { HttpError, send, sendError, readJson, clientIp, routeOf, requireSameOrigin } from './_lib/http.js';
+import { HttpError, send, sendError, readJson, clientIp, routeOf, requireSameOrigin, parseCookies } from './_lib/http.js';
 import * as db from './_lib/db.js';
+import * as auth from './_lib/auth.js';
+import { resolveTypography, defaultLayout } from './_lib/site.js';
 import { priceLines, evaluatePromo, computeCommission, orderTotals, round } from './_lib/pricing.js';
 import { resolveModes, activeModeMap } from './_lib/delivery.js';
 
@@ -69,14 +71,40 @@ async function promoUsage(promo, customerKey) {
 }
 
 // ------------------------------------------------------------ GET /api/shop/config
-async function config() {
+// Aperçu des brouillons : réservé à une session valide du gestionnaire (même navigateur, même domaine).
+async function previewAllowed(req) {
+  try {
+    const parsed = auth.readSessionToken(parseCookies(req)[auth.COOKIE_NAME]);
+    if (!parsed) return false;
+    const s = await db.store();
+    const rows = await db.rest(`mgr_admin_sessions?select=expires_at,revoked_at&store_id=eq.${s.id}&token_hash=eq.${parsed.tokenHash}&limit=1`);
+    const row = rows?.[0];
+    return !!row && !row.revoked_at && new Date(row.expires_at) > new Date();
+  } catch { return false; }
+}
+
+async function siteDocs(storeId, preview) {
+  const names = ['layout', 'typography', 'identity'];
+  const keys = names.flatMap(n => preview ? [`site.${n}`, `site.${n}.draft`] : [`site.${n}`]);
+  let rows = [];
+  try { rows = await db.rest(`mgr_settings?select=key,value&store_id=eq.${storeId}&key=in.(${keys.join(',')})`); }
+  catch (e) { if (e.code !== 'MIGRATION_PENDING') throw e; }
+  const by = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  const pick = n => (preview && by[`site.${n}.draft`]) || by[`site.${n}`] || null;
+  return { layout: pick('layout') || defaultLayout(), typography: resolveTypography(pick('typography')), identity: pick('identity'), preview: !!preview };
+}
+
+async function config(preview = false) {
   const s = await db.store();
   const modeList = await deliveryModeList(s.id);
-  const out = { theme: null, sections: [], labels: {}, categories: [], delivery: activeModeMap(modeList), deliveryModes: modeList.filter(m => m.active).map(({ key, label, description, price }) => ({ key, label, description, price })), seo: null };
+  const out = { theme: null, sections: [], labels: {}, categories: [], delivery: activeModeMap(modeList), deliveryModes: modeList.filter(m => m.active).map(({ key, label, description, price, zones }) => ({ key, label, description, price, zones: zones || [] })), seo: null };
+  out.site = await siteDocs(s.id, preview);
   try {
     const [theme, sections, labels, links, cats, seo] = await Promise.all([
       db.rest(`mgr_theme?select=tokens&store_id=eq.${s.id}&scope=eq.public&limit=1`),
-      db.rest(`mgr_sections?select=id,template,placement,position,version&store_id=eq.${s.id}&is_active=eq.true&is_published=eq.true&order=placement.asc,position.asc`),
+      preview
+        ? db.rest(`mgr_sections?select=id,template,placement,position,version,title,settings,custom_html,custom_css&store_id=eq.${s.id}&is_active=eq.true&order=placement.asc,position.asc`)
+        : db.rest(`mgr_sections?select=id,template,placement,position,version&store_id=eq.${s.id}&is_active=eq.true&is_published=eq.true&order=placement.asc,position.asc`),
       db.rest(`mgr_labels?select=id,text,bg_color,fg_color,style,sort_order&store_id=eq.${s.id}&is_active=eq.true&order=sort_order.asc`),
       db.rest(`mgr_product_labels?select=label_id,products(slug)&store_id=eq.${s.id}`),
       db.rest(`mgr_categories?select=slug,name,description,image_url,sort_order&store_id=eq.${s.id}&is_active=eq.true&order=sort_order.asc`),
@@ -90,10 +118,13 @@ async function config() {
       const l = labelById.get(link.label_id); const slug = link.products?.slug;
       if (l && slug) (out.labels[slug] ||= []).push({ text: l.text, bg: l.bg_color, fg: l.fg_color, style: l.style, order: l.sort_order });
     }
+    if (sections.length && preview) {
+      out.sections = sections.map(x => ({ id: x.id, placement: x.placement, position: x.position, template: x.template, title: x.title, settings: x.settings, custom_html: x.custom_html, custom_css: x.custom_css }));
+    }
     if (sections.length) {
       const versions = await db.rest(`mgr_section_versions?select=section_id,version,snapshot&section_id=in.(${sections.map(x => x.id).join(',')})`);
       const snap = new Map(versions.map(v => [`${v.section_id}:${v.version}`, v.snapshot]));
-      out.sections = sections.map(x => ({ id: x.id, placement: x.placement, position: x.position, ...(snap.get(`${x.id}:${x.version}`) || {}) })).filter(x => x.template);
+      if (!preview) out.sections = sections.map(x => ({ id: x.id, placement: x.placement, position: x.position, ...(snap.get(`${x.id}:${x.version}`) || {}) })).filter(x => x.template);
       const productSlugs = new Set();
       for (const x of out.sections) for (const id of (x.settings?.product_slugs || [])) productSlugs.add(id);
       if (productSlugs.size) {
@@ -255,8 +286,14 @@ export default async function handler(req, res) {
     const { parts } = routeOf(req);
     const [a] = parts;
     if (a === 'config' && req.method === 'GET') {
+      const wantsPreview = new URL(req.url, 'http://x').searchParams.get('preview') === '1';
+      if (wantsPreview) {
+        const data = await config(await previewAllowed(req));
+        return send(res, 200, { ok: true, data }, { 'Cache-Control': 'private, no-store' });
+      }
       const data = await config();
-      return send(res, 200, { ok: true, data }, { 'Cache-Control': 'public, max-age=0, s-maxage=30, stale-while-revalidate=120' });
+      // Cache court : une modification publiée dans le gestionnaire apparaît sur le site en quelques secondes.
+      return send(res, 200, { ok: true, data }, { 'Cache-Control': 'public, max-age=0, s-maxage=10, stale-while-revalidate=20' });
     }
     if (req.method !== 'POST') throw new HttpError(405, 'METHOD', 'Méthode non autorisée.');
     requireSameOrigin(req);

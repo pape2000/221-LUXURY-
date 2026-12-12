@@ -64,5 +64,10 @@
         }
       ]
     }
-  ]
+  ],
+  "functions": {
+    "api/public.js": {
+      "includeFiles": "static-index.html"
+    }
+  }
 }

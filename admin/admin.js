@@ -844,17 +844,25 @@
   const PLACEMENTS = [['home_top', 'Accueil — tout en haut'], ['home_after_hero', 'Accueil — après la bannière principale'], ['home_bottom', 'Accueil — en bas'], ['shop_top', 'Boutique — en haut']];
 
   VIEWS.sections = async (el, sub) => {
-    const tab = sub === 'library' ? 'library' : 'mine';
+    const tab = sub === 'library' ? 'library' : sub === 'mine' ? 'mine' : 'home';
     header('Sections', 'Structure visuelle du site public');
-    el.innerHTML = `<div class="tabs"><button class="${tab === 'mine' ? 'on' : ''}" onclick="location.hash='#/sections'">Mes sections</button><button class="${tab === 'library' ? 'on' : ''}" onclick="location.hash='#/sections/library'">Bibliothèque</button></div><div id="sb">${loadingHtml()}</div>`;
+    el.innerHTML = `<div class="tabs"><button class="${tab === 'home' ? 'on' : ''}" onclick="location.hash='#/sections'">Page d’accueil</button><button class="${tab === 'mine' ? 'on' : ''}" onclick="location.hash='#/sections/mine'">Sections personnalisées</button><button class="${tab === 'library' ? 'on' : ''}" onclick="location.hash='#/sections/library'">Bibliothèque</button></div><div id="sb">${loadingHtml()}</div>`;
     const box = $('#sb');
+    if (tab === 'home') return sectionsHome(box);
     let sections = await api('sections');
     if (tab === 'library') {
-      box.innerHTML = `<div class="lib">${TPL.map(([k, n, d]) => `<div class="tpl"><div class="pv">${thumb(k)}</div><div class="meta"><h4>${esc(n)}</h4><p>${esc(d)}</p><div style="display:flex;gap:8px"><button class="btn btn-sm" data-prev="${k}">${icon('eye')} Aperçu</button><button class="btn btn-sm btn-primary" data-add="${k}">${icon('plus')} Ajouter au site</button></div></div></div>`).join('')}</div>`;
+      const lay = await siteDoc.get('layout').catch(() => null);
+      const off = lay ? lay.draft.blocks.filter(b => b.visible === false && !b.id.startsWith('c:')).map(b => lay.catalog.find(c => c.id === b.id)).filter(Boolean) : [];
+      const builtIn = lay ? lay.catalog.filter(c => c.isNew) : [];
+      box.innerHTML = `${off.length ? `<div class="section-title">Sections du site désactivées</div><p class="muted small" style="margin-top:-4px">Elles ont gardé toutes leurs informations : réactivez-les en un clic.</p><div class="card" style="padding:0;margin-bottom:22px">${off.map(c => `<div class="blk-row"><span class="tone-dot ${c.tone === 'noir' ? 'dark' : 'light'}"></span><div class="blk-main"><div class="blk-name">${esc(c.name)}</div>${c.note ? `<div class="small muted">${esc(c.note)}</div>` : ''}</div><div class="blk-actions"><button class="btn btn-sm btn-primary" data-react="${esc(c.id)}">${icon('eye')} Réactiver</button></div></div>`).join('')}</div>` : ''}
+        ${builtIn.length ? `<div class="section-title">Sections intégrées au site</div><div class="card" style="padding:0;margin-bottom:22px">${builtIn.map(c => `<div class="blk-row"><span class="tone-dot ${c.tone === 'noir' ? 'dark' : 'light'}"></span><div class="blk-main"><div class="blk-name">${esc(c.name)} ${badge('ok', 'Nouvelle')}</div><div class="small muted">${esc(c.note || '')}</div></div><div class="blk-actions"><a class="btn btn-sm" href="#/sections">Gérer</a></div></div>`).join('')}</div>` : ''}
+        <div class="section-title">Modèles de sections à ajouter</div>
+        <div class="lib">${TPL.map(([k, n, d]) => `<div class="tpl"><div class="pv">${thumb(k)}</div><div class="meta"><h4>${esc(n)}</h4><p>${esc(d)}</p><div style="display:flex;gap:8px"><button class="btn btn-sm" data-prev="${k}">${icon('eye')} Aperçu</button><button class="btn btn-sm btn-primary" data-add="${k}">${icon('plus')} Ajouter au site</button></div></div></div>`).join('')}</div>`;
       $$('[data-prev]', box).forEach(b => b.onclick = () => { const t = TPL.find(x => x[0] === b.dataset.prev); const d = drawer('Aperçu — ' + t[1], `<iframe class="preview-frame" style="height:520px" sandbox="" srcdoc="${esc(previewDoc({ template: t[0], title: t[1], settings: demoSettings(t[0]), custom_html: '<div style="padding:60px;text-align:center;font-family:serif;font-size:28px">Votre HTML ici</div>' }))}"></iframe><p class="muted small">Aperçu avec un contenu d’exemple.</p>`); });
+      $$('[data-react]', box).forEach(b => b.onclick = async () => { try { const blocks = lay.draft.blocks.map(x => x.id === b.dataset.react ? { ...x, visible: true } : x); await siteDoc.save('layout', { blocks }); toast('Section réactivée dans le brouillon. Publiez depuis « Page d’accueil ».'); location.hash = '#/sections'; } catch (e) { fail(e); } });
       $$('[data-add]', box).forEach(b => b.onclick = async () => {
         const t = TPL.find(x => x[0] === b.dataset.add);
-        await busy(b, async () => { try { const s = await api('sections', { method: 'POST', body: { template: t[0], title: t[1], settings: demoSettings(t[0]), placement: 'home_after_hero', position: sections.length, is_active: false, custom_html: t[0] === 'custom' ? '<div class="bloc">\n  <h2>Titre</h2>\n  <p>Votre contenu.</p>\n</div>' : null, custom_css: t[0] === 'custom' ? '.bloc{padding:60px 20px;text-align:center;font-family:Georgia,serif}' : null } }); toast('Section ajoutée en brouillon. Personnalisez-la puis publiez-la.'); state.openSection = s.id; location.hash = '#/sections'; } catch (e) { fail(e); } });
+        await busy(b, async () => { try { const s = await api('sections', { method: 'POST', body: { template: t[0], title: t[1], settings: demoSettings(t[0]), placement: 'home_after_hero', position: sections.length, is_active: false, custom_html: t[0] === 'custom' ? '<div class="bloc">\n  <h2>Titre</h2>\n  <p>Votre contenu.</p>\n</div>' : null, custom_css: t[0] === 'custom' ? '.bloc{padding:60px 20px;text-align:center;font-family:Georgia,serif}' : null } }); toast('Section ajoutée en brouillon. Personnalisez-la puis publiez-la.'); state.openSection = s.id; location.hash = '#/sections/mine'; } catch (e) { fail(e); } });
       });
       return;
     }
@@ -941,24 +949,381 @@
     return `<!doctype html><html><head><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500&family=Jost:wght@300;400;500&display=swap" rel="stylesheet"><style>:root{--ink:#17140f;--paper:#faf8f4;--paper-2:#fff;--stone:#ece8e0;--gold-1:#e9d29c;--gold-2:#c9a25f;--gold-3:#96773c;--gold-grad:linear-gradient(120deg,#f3e3b8,#c9a25f 35%,#96773c 65%,#e9d29c);--text-on-dark:#f4efe4;--text-on-dark-dim:#bdb6a8;--text-on-light:#211d17;--text-on-light-dim:#6b6459;--font-display:'Cormorant Garamond',serif;--font-sans:Jost,sans-serif}body{margin:0;background:var(--paper)}.btn{display:inline-block;padding:.9rem 1.6rem;text-decoration:none;font-size:.75rem;letter-spacing:.2em;text-transform:uppercase}.btn-solid{background:var(--gold-grad);color:#201a10}${S ? S.css : ''}</style></head><body>${html}</body></html>`;
   }
 
+  // ---------------------------------------------------------------- Documents du site : accueil, polices, détails du site web
+  // Brouillon enregistré côté serveur à chaque modification, aperçu réel sur le site (réservé à cette session),
+  // publication explicite, retour à la version publiée précédente.
+  const siteDoc = {
+    get: name => api('site/' + name),
+    save: (name, value) => api('site/' + name, { method: 'PUT', body: { value } }),
+    publish: name => api(`site/${name}/publish`, { method: 'POST', body: {} }),
+    discard: name => api(`site/${name}/discard`, { method: 'POST', body: {} }),
+    revert: name => api(`site/${name}/revert`, { method: 'POST', body: {} })
+  };
+  const sitePreviewUrl = (hash = '#/') => '/?apercu=1' + hash;
+  function typedConfirm(title, text, expected, okLabel = 'Supprimer définitivement') {
+    return new Promise(res => {
+      const ov = document.createElement('div'); ov.className = 'overlay'; ov.style.zIndex = 95;
+      const m = document.createElement('div'); m.className = 'modal'; m.setAttribute('role', 'alertdialog');
+      m.innerHTML = `<h3>${esc(title)}</h3><p>${esc(text)}</p><div class="field"><label>Pour confirmer, saisissez : <strong>${esc(expected)}</strong></label><input type="text" id="tcIn" autocomplete="off"></div><div class="actions"><button class="btn" data-a="no">Annuler</button><button class="btn btn-danger" data-a="yes" disabled>${esc(okLabel)}</button></div>`;
+      const done = v => { ov.remove(); m.remove(); res(v); };
+      const ok = m.querySelector('[data-a=yes]');
+      m.querySelector('#tcIn').oninput = e => { ok.disabled = e.target.value.trim() !== expected.trim(); };
+      ov.onclick = () => done(false); m.onclick = e => { const a = e.target.closest('[data-a]'); if (a && !a.disabled) done(a.dataset.a === 'yes'); };
+      document.body.append(ov, m); m.querySelector('#tcIn').focus();
+    });
+  }
+  async function uploadSiteImage(file, kind, max = 1800) {
+    if (!/^image\/(png|jpeg|webp|avif)$/.test(file.type)) throw new Error('Image PNG, JPEG, WebP ou AVIF attendue.');
+    const dataUrl = kind === 'favicon' ? await squarePng(file, 192) : await compress(file, max, .88);
+    return (await api('site/media', { method: 'POST', body: { dataUrl, kind } })).url;
+  }
+  function squarePng(file, size) {
+    return new Promise((res, rej) => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); c.width = c.height = size; const s = Math.min(size / img.width, size / img.height); const w = img.width * s, h = img.height * s; c.getContext('2d').drawImage(img, (size - w) / 2, (size - h) / 2, w, h); URL.revokeObjectURL(img.src); res(c.toDataURL('image/png')); }; img.onerror = () => rej(new Error('Image illisible.')); img.src = URL.createObjectURL(file); });
+  }
+  // Champ image : aperçu + envoi + retrait. onChange(url) est appelé après l'envoi.
+  function imagePicker(label, url, kind, onChange, { help, dark = false, square = false } = {}) {
+    const wrap = document.createElement('div'); wrap.className = 'field img-pick';
+    const draw = () => {
+      wrap.innerHTML = `<label>${esc(label)}</label><div class="img-pick-row"><div class="img-pick-pv ${dark ? 'dark' : ''} ${square ? 'square' : ''}">${url ? `<img src="${esc(url)}" alt="">` : `<span class="muted small">Aucune image</span>`}</div><div class="img-pick-actions"><label class="btn btn-sm">${icon('upload')} ${url ? 'Changer' : 'Ajouter'}<input type="file" accept="image/png,image/jpeg,image/webp,image/avif" hidden></label>${url ? `<button type="button" class="btn btn-sm" data-clear>${icon('trash')} Retirer</button>` : ''}</div></div>${help ? `<div class="help">${esc(help)}</div>` : ''}`;
+      wrap.querySelector('input[type=file]').onchange = async e => {
+        const f = e.target.files[0]; if (!f) return;
+        const btn = e.target.closest('label'); btn.classList.add('loading');
+        try { url = await uploadSiteImage(f, kind); onChange(url); draw(); toast('Image envoyée.'); } catch (er) { fail(er); btn.classList.remove('loading'); }
+      };
+      wrap.querySelector('[data-clear]')?.addEventListener('click', () => { url = ''; onChange(''); draw(); });
+    };
+    draw();
+    return wrap;
+  }
+  function draftBar(holder, doc, name, reload, previewHash) {
+    const state2 = doc.hasUnpublished ? 'dirty' : doc.published ? 'live' : 'origin';
+    holder.innerHTML = `<div class="draftbar ${state2}"><div class="draftbar-txt"><strong>${state2 === 'dirty' ? 'Modifications non publiées' : state2 === 'live' ? 'Version publiée en ligne' : 'Réglages d’origine du site'}</strong><span class="small muted">${state2 === 'dirty' ? 'Brouillon enregistré, visible seulement dans l’aperçu.' : state2 === 'live' ? `Publiée ${doc.publishedAt ? fdate(doc.publishedAt) : ''}` : 'Aucune modification publiée pour le moment.'}</span></div>
+      <div class="draftbar-actions">${doc.hasPrevious ? `<button class="btn btn-sm" data-db="revert" title="Remet la version publiée précédente dans le brouillon">${icon('refresh')} Version précédente</button>` : ''}${state2 === 'dirty' ? `<button class="btn btn-sm" data-db="discard">Annuler les modifications</button>` : ''}<a class="btn btn-sm" data-db="preview" href="${esc(sitePreviewUrl(previewHash))}" target="_blank" rel="noopener">${icon('eye')} Aperçu sur le site</a><button class="btn btn-sm btn-primary" data-db="publish" ${state2 === 'dirty' ? '' : 'disabled'}>Publier</button></div></div>`;
+    holder.querySelector('[data-db=publish]')?.addEventListener('click', async e => {
+      const b = e.currentTarget;
+      if (!await confirmBox('Publier ces modifications ?', 'Elles seront visibles sur le site public dans quelques secondes. La version actuelle restera disponible via « Version précédente ».', { danger: false, ok: 'Publier' })) return;
+      await busy(b, async () => { try { await siteDoc.publish(name); toast('Publié : le site public est à jour.'); reload(); } catch (er) { fail(er); } });
+    });
+    holder.querySelector('[data-db=discard]')?.addEventListener('click', async () => { if (!await confirmBox('Annuler les modifications ?', 'Le brouillon reprend la version actuellement publiée.', { ok: 'Annuler les modifications' })) return; try { await siteDoc.discard(name); toast('Modifications annulées.'); reload(); } catch (er) { fail(er); } });
+    holder.querySelector('[data-db=revert]')?.addEventListener('click', async () => { if (!await confirmBox('Revenir à la version précédente ?', 'La version publiée précédente est placée dans le brouillon. Vérifiez-la dans l’aperçu puis publiez-la.', { danger: false, ok: 'Restaurer dans le brouillon' })) return; try { await siteDoc.revert(name); toast('Version précédente restaurée dans le brouillon.'); reload(); } catch (er) { fail(er); } });
+  }
+
+  // ----- Sections › Page d'accueil
+  function mergeCustomBlocks(blocks, custom) {
+    const ids = new Set(blocks.map(b => b.id));
+    for (const c of custom) {
+      const id = 'c:' + c.id;
+      if (ids.has(id)) continue;
+      const blk = { id, visible: true };
+      if (c.placement === 'home_top') blocks.unshift(blk);
+      else if (c.placement === 'home_bottom') blocks.push(blk);
+      else { const i = blocks.findIndex(b => b.id === 'hero'); blocks.splice(i + 1, 0, blk); }
+      ids.add(id);
+    }
+    return blocks;
+  }
+  async function sectionsHome(box) {
+    let doc, blocks, cat, customs;
+    const load = async () => {
+      doc = await siteDoc.get('layout');
+      cat = Object.fromEntries(doc.catalog.map(b => [b.id, b]));
+      customs = Object.fromEntries(doc.custom.map(c => ['c:' + c.id, c]));
+      blocks = mergeCustomBlocks(structuredClone(doc.draft.blocks), doc.custom).filter(b => !b.id.startsWith('c:') || customs[b.id]);
+      draw();
+    };
+    const save = async msg => { try { doc = await siteDoc.save('layout', { blocks }); toast(msg || 'Enregistré dans le brouillon.'); await load(); } catch (e) { fail(e); } };
+    const nameOf = b => b.id.startsWith('c:') ? (customs[b.id]?.title || 'Section personnalisée') : (cat[b.id]?.name || b.id);
+    const pending = b => b.id === 'pourquoi' && !((b.content?.artists || []).some(a => a.active && a.validated && a.photo));
+    const rowHtml = (b, i, list) => {
+      const c = cat[b.id], cu = customs[b.id];
+      const kind = cu ? badge('kind', 'Personnalisée') : c?.isNew ? badge('ok', 'Nouvelle') : badge('kind', 'Intégrée');
+      const tone = cu ? '' : `<span class="tone-dot ${c?.tone === 'noir' ? 'dark' : 'light'}" title="Section ${c?.tone === 'noir' ? 'noire' : 'blanche'}"></span>`;
+      const status = b.visible === false ? badge('kind', 'Désactivée') : pending(b) ? badge('pending', 'À compléter : aucun artiste actif') : cu && !(cu.is_active && cu.is_published) ? badge('pending', 'Non publiée') : badge('ok', 'Affichée');
+      return `<div class="blk-row" data-id="${esc(b.id)}"><div class="blk-pos">${b.visible === false ? '—' : String(i + 1).padStart(2, '0')}</div>${tone}<div class="blk-main"><div class="blk-name">${esc(nameOf(b))}</div><div class="blk-meta">${kind} ${status}</div></div>
+        <div class="blk-actions">${b.visible !== false ? `<button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} title="Monter" aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === list.length - 1 ? 'disabled' : ''} title="Descendre" aria-label="Descendre">${icon('down')}</button>` : ''}
+        <button class="icon-btn" data-ed title="Modifier" aria-label="Modifier">${icon('edit')}</button>
+        <button class="icon-btn" data-tg title="${b.visible === false ? 'Réactiver' : 'Désactiver'}" aria-label="${b.visible === false ? 'Réactiver' : 'Désactiver'}">${icon(b.visible === false ? 'eye' : 'eyeoff')}</button>
+        ${cu ? `<button class="icon-btn" data-rm title="Supprimer définitivement" aria-label="Supprimer définitivement">${icon('trash')}</button>` : ''}</div></div>`;
+    };
+    const draw = () => {
+      const shown = blocks.filter(b => b.visible !== false), off = blocks.filter(b => b.visible === false);
+      box.innerHTML = `<div id="dbar"></div>
+        <p class="muted small" style="margin:4px 0 16px">Ordre d’affichage de la page d’accueil, de haut en bas. Chaque changement est enregistré dans le brouillon ; publiez pour l’appliquer au site. Désactiver une section ne supprime jamais ses informations.</p>
+        <div class="section-title">Affichées sur le site (${shown.length})</div><div class="card blk-list" style="padding:0">${shown.map((b, i) => rowHtml(b, i, shown)).join('') || '<p class="muted" style="padding:16px">Aucune section affichée.</p>'}</div>
+        <div class="section-title">Désactivées (${off.length})</div><div class="card blk-list" style="padding:0">${off.map((b, i) => rowHtml(b, i, off)).join('') || '<p class="muted" style="padding:16px">Aucune section désactivée.</p>'}</div>
+        <p class="muted small" style="margin-top:12px">Pour ajouter une nouvelle section, ouvrez la <a href="#/sections/library">bibliothèque</a>.</p>`;
+      draftBar($('#dbar', box), doc, 'layout', load, '#/');
+      $$('.blk-row', box).forEach(r => {
+        const b = blocks.find(x => x.id === r.dataset.id);
+        r.querySelector('[data-ed]').onclick = () => b.id.startsWith('c:') ? (state.openSection = b.id.slice(2), location.hash = '#/sections/mine') : editBlock(b);
+        r.querySelector('[data-tg]').onclick = () => { b.visible = b.visible === false; save(b.visible ? `« ${nameOf(b)} » réactivée (brouillon).` : `« ${nameOf(b)} » désactivée (brouillon) : ses informations sont conservées.`); };
+        r.querySelectorAll('[data-mv]').forEach(mb => mb.onclick = () => {
+          const shown = blocks.filter(x => x.visible !== false);
+          const i = shown.indexOf(b), other = shown[i + Number(mb.dataset.mv)];
+          if (!other) return;
+          const a = blocks.indexOf(b), c = blocks.indexOf(other);
+          [blocks[a], blocks[c]] = [blocks[c], blocks[a]];
+          save('Ordre enregistré (brouillon).');
+        });
+        r.querySelector('[data-rm]')?.addEventListener('click', async () => {
+          const cu = customs[b.id];
+          if (!await typedConfirm(`Supprimer « ${cu.title} » ?`, 'La section, son contenu et son historique de versions seront supprimés définitivement. Pour la retirer sans rien perdre, désactivez-la plutôt.', cu.title)) return;
+          try { await api('sections/' + cu.id, { method: 'DELETE' }); blocks = blocks.filter(x => x.id !== b.id); await save('Section supprimée définitivement.'); } catch (e) { fail(e); }
+        });
+      });
+    };
+    const editBlock = async (b) => {
+      const c = cat[b.id];
+      const ct = structuredClone(b.content || {});
+      const dflt = doc.defaults[b.id] || {};
+      const ph = 'Texte d’origine conservé si vide';
+      const f = c.fields;
+      const text = (k, label, max, area) => f.includes(k) ? field(label, area ? `<textarea name="${k}" maxlength="${max}" placeholder="${ph}">${esc(ct[k] || '')}</textarea>` : `<input type="text" name="${k}" maxlength="${max}" value="${esc(ct[k] || '')}" placeholder="${ph}">`) : '';
+      const d = drawer('Modifier — ' + c.name, `${c.note ? `<div class="notice-small">${esc(c.note)}</div>` : ''}<form id="bf">
+        ${text('eyebrow', 'Sur-titre', 80)}${text('heading', 'Titre', 140)}${text('text', 'Texte', 1200, true)}
+        ${f.includes('button_text') ? `<div class="row">${field(b.id === 'hero' ? 'Premier bouton' : 'Texte du bouton', `<input type="text" name="button_text" maxlength="40" value="${esc(ct.button_text || '')}" placeholder="${ph}">`)}${field('Lien', `<input type="text" name="button_link" value="${esc(ct.button_link || '')}" placeholder="#/shop">`)}</div>` : ''}
+        ${f.includes('button2_text') ? `<div class="row">${field('Second bouton', `<input type="text" name="button2_text" maxlength="40" value="${esc(ct.button2_text || '')}" placeholder="${ph}">`)}${field('Lien', `<input type="text" name="button2_link" value="${esc(ct.button2_link || '')}" placeholder="#/shop?new=1">`)}</div>` : ''}
+        ${f.includes('show_stats') ? sw('show_stats', ct.show_stats !== false, 'Afficher les chiffres (clients, note moyenne, pièces garanties)') : ''}
+        ${f.includes('show_modes') ? `<div style="margin:6px 0 14px">${sw('show_modes', ct.show_modes !== false, 'Afficher les modes de livraison (zones et tarifs de la rubrique Livraison)')}</div>` : ''}
+        <div id="bxImg"></div><div id="bxItems"></div><div id="bxArtists"></div></form>`,
+        `<button class="btn" data-x>Annuler</button><a class="btn" href="${esc(sitePreviewUrl('#/'))}" target="_blank" rel="noopener" id="bpv">${icon('eye')} Aperçu</a><button class="btn btn-primary" id="bsave">Enregistrer dans le brouillon</button>`);
+      d.querySelector('[data-x]').onclick = closeDrawer;
+      if (f.includes('image_url')) $('#bxImg', d).appendChild(imagePicker('Image de la section (facultative)', ct.image_url || '', 'section', u => { ct.image_url = u; }, { help: 'Affichée sous le texte d’introduction.' }));
+      if (f.includes('items')) itemsEditor($('#bxItems', d), b.id === 'strip' ? 'strip' : 'cards', ct, dflt);
+      let artists = null;
+      if (f.includes('artists')) artists = await artistsEditor($('#bxArtists', d), ct);
+      const collect = () => {
+        const o = formData($('#bf', d));
+        for (const k of ['eyebrow', 'heading', 'text', 'button_text', 'button_link', 'button2_text', 'button2_link']) if (f.includes(k)) ct[k] = (o[k] || '').trim();
+        if (f.includes('show_stats')) ct.show_stats = o.show_stats;
+        if (f.includes('show_modes')) ct.show_modes = o.show_modes;
+        if (artists) ct.artists = artists();
+        return ct;
+      };
+      const persist = async (btn, then) => busy(btn, async () => { b.content = collect(); try { doc = await siteDoc.save('layout', { blocks }); toast('Enregistré dans le brouillon. Vérifiez avec « Aperçu » puis publiez.'); then?.(); } catch (e) { fail(e); } });
+      $('#bsave', d).onclick = e => persist(e.currentTarget, () => { closeDrawer(); load(); });
+      $('#bpv', d).onclick = async e => { e.preventDefault(); const w = window.open('about:blank', '_blank'); b.content = collect(); try { doc = await siteDoc.save('layout', { blocks }); if (w) w.location = sitePreviewUrl('#/'); } catch (er) { w?.close(); fail(er); } };
+    };
+    await load();
+  }
+  function itemsEditor(holder, mode, ct, dflt) {
+    let items = structuredClone(ct.items || dflt.items || []);
+    if (mode === 'strip' && !ct.items) items = [];
+    const draw = () => {
+      holder.innerHTML = `<div class="section-title">${mode === 'strip' ? 'Messages du bandeau' : 'Informations affichées'}</div>${mode === 'strip' && !items.length ? '<p class="muted small">Messages d’origine conservés. Ajoutez des messages pour les remplacer.</p>' : ''}
+        <div class="items-list">${items.map((x, i) => `<div class="item-row" data-i="${i}">${mode === 'strip' ? `<input type="text" data-k="text" maxlength="80" value="${esc(typeof x === 'string' ? x : x.text || '')}">` : `<div class="item-fields"><input type="text" data-k="title" maxlength="80" placeholder="Titre (ex. Zones desservies)" value="${esc(x.title || '')}"><textarea data-k="text" maxlength="300" placeholder="Texte">${esc(x.text || '')}</textarea></div>`}<div class="item-ops"><button type="button" class="icon-btn" data-up ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button type="button" class="icon-btn" data-down ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button type="button" class="icon-btn" data-del aria-label="Retirer">${icon('trash')}</button></div></div>`).join('')}</div>
+        <button type="button" class="btn btn-sm" data-add ${items.length >= 12 ? 'disabled' : ''}>${icon('plus')} Ajouter ${mode === 'strip' ? 'un message' : 'une information'}</button>${mode !== 'strip' ? '<p class="help" style="margin-top:8px">N’indiquez que des engagements réels de la boutique (délais, zones, garanties effectivement proposées).</p>' : ''}`;
+      const sync = () => { items = $$('.item-row', holder).map(r => mode === 'strip' ? r.querySelector('[data-k=text]').value : { title: r.querySelector('[data-k=title]').value, text: r.querySelector('[data-k=text]').value }); ct.items = items; };
+      holder.oninput = sync;
+      $$('.item-row', holder).forEach(r => { const i = Number(r.dataset.i);
+        r.querySelector('[data-up]').onclick = () => { sync(); [items[i - 1], items[i]] = [items[i], items[i - 1]]; ct.items = items; draw(); };
+        r.querySelector('[data-down]').onclick = () => { sync(); [items[i + 1], items[i]] = [items[i], items[i + 1]]; ct.items = items; draw(); };
+        r.querySelector('[data-del]').onclick = () => { sync(); items.splice(i, 1); ct.items = items; draw(); };
+      });
+      holder.querySelector('[data-add]').onclick = () => { sync(); items.push(mode === 'strip' ? '' : { title: '', text: '' }); ct.items = items; draw(); };
+    };
+    draw();
+  }
+  async function artistsEditor(holder, ct) {
+    let list = structuredClone(ct.artists || []);
+    const products = await api('products').catch(() => []);
+    const catsList = [...new Set(products.flatMap(p => [p.category, ...(p.categories || [])]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+    const linkOpts = [['', 'Aucun lien'], ...catsList.map(c => ['#/shop?cat=' + encodeURIComponent(c), 'Collection : ' + c]), ...products.filter(p => p.published !== false).map(p => ['#/product?id=' + encodeURIComponent(p.slug), 'Produit : ' + p.name])];
+    const newId = () => 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const draw = () => {
+      holder.innerHTML = `<div class="section-title">Artistes présentés (${list.length})</div><p class="muted small" style="margin-top:-4px">Photos et informations fournies ou validées par vous uniquement. Une fiche n’apparaît sur le site que si elle est active, validée et dotée d’une photo principale.</p><div class="artists"></div><button type="button" class="btn btn-sm" data-add ${list.length >= 24 ? 'disabled' : ''}>${icon('plus')} Ajouter un artiste</button>`;
+      const wrap = $('.artists', holder);
+      list.forEach((a, i) => {
+        const card = document.createElement('div'); card.className = 'artist-card card'; card.dataset.i = i;
+        const known = linkOpts.some(o => o[0] === (a.link_url || ''));
+        card.innerHTML = `<div class="artist-head"><strong>${esc(a.name || 'Nouvel artiste')}</strong>${a.active && a.validated && a.photo ? badge('ok', 'Affiché') : badge('off', a.active ? 'Incomplet' : 'Désactivé')}<span style="flex:1"></span><button type="button" class="icon-btn" data-up ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button type="button" class="icon-btn" data-down ${i === list.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button type="button" class="icon-btn" data-del aria-label="Supprimer">${icon('trash')}</button></div>
+          <div class="artist-photos"></div>
+          <div class="row">${field('Nom *', `<input type="text" data-k="name" maxlength="80" value="${esc(a.name || '')}">`)}${field('Activité', `<input type="text" data-k="role" maxlength="60" placeholder="Ex. Rappeur" value="${esc(a.role || '')}">`)}</div>
+          ${field('Description', `<textarea data-k="description" maxlength="600">${esc(a.description || '')}</textarea>`)}
+          ${field('Son style, son univers', `<textarea data-k="style" maxlength="300" style="min-height:60px">${esc(a.style || '')}</textarea>`)}
+          <div class="row">${field('Lien vers', `<select data-k="link_pick">${linkOpts.map(([v, l]) => `<option value="${esc(v)}" ${(known ? a.link_url || '' : '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}<option value="__custom" ${!known ? 'selected' : ''}>Autre adresse…</option></select>`)}${field('Texte du lien', `<input type="text" data-k="link_text" maxlength="60" placeholder="Ex. Voir sa chaîne" value="${esc(a.link_text || '')}">`)}</div>
+          <div class="field" ${known ? 'hidden' : ''} data-custom-link><label>Adresse du lien</label><input type="text" data-k="link_url" value="${esc(a.link_url || '')}" placeholder="#/shop ou https://…"></div>
+          ${field('Présentation', `<select data-k="layout"><option value="image-left" ${a.layout !== 'image-right' ? 'selected' : ''}>Photo à gauche</option><option value="image-right" ${a.layout === 'image-right' ? 'selected' : ''}>Photo à droite</option></select>`)}
+          <label class="switch"><input type="checkbox" data-k="validated" ${a.validated ? 'checked' : ''}> Je confirme que ces photos et informations ont été fournies ou validées par moi (accord de l’artiste).</label>
+          <label class="switch" style="margin-top:8px"><input type="checkbox" data-k="active" ${a.active ? 'checked' : ''}> Fiche active (affichée sur le site)</label>`;
+        const photos = card.querySelector('.artist-photos');
+        photos.append(imagePicker('Photo principale *', a.photo || '', 'artist', u => { list[i].photo = u; }, { dark: true }), imagePicker('Petite photo (facultative)', a.photo_small || '', 'artist', u => { list[i].photo_small = u; }, { dark: true }));
+        card.querySelector('[data-k=link_pick]').onchange = e => { const custom = e.target.value === '__custom'; card.querySelector('[data-custom-link]').hidden = !custom; if (!custom) card.querySelector('[data-k=link_url]').value = e.target.value; sync(); };
+        card.querySelector('[data-up]').onclick = () => { sync(); [list[i - 1], list[i]] = [list[i], list[i - 1]]; draw(); };
+        card.querySelector('[data-down]').onclick = () => { sync(); [list[i + 1], list[i]] = [list[i], list[i + 1]]; draw(); };
+        card.querySelector('[data-del]').onclick = async () => { if (!await confirmBox(`Supprimer la fiche « ${a.name || 'artiste'} » ?`, 'Pour la retirer du site sans la perdre, décochez plutôt « Fiche active ».', { ok: 'Supprimer la fiche' })) return; sync(); list.splice(i, 1); draw(); };
+        wrap.appendChild(card);
+      });
+      holder.oninput = holder.onchange = e => { if (e.target.closest('.img-pick')) return; sync(); };
+      holder.querySelector('[data-add]').onclick = () => { sync(); list.push({ id: newId(), name: '', active: false, validated: false, layout: list.length % 2 ? 'image-right' : 'image-left' }); draw(); };
+    };
+    const sync = () => {
+      $$('.artist-card', holder).forEach(card => {
+        const a = list[Number(card.dataset.i)];
+        card.querySelectorAll('[data-k]').forEach(inp => { if (inp.dataset.k === 'link_pick') return; a[inp.dataset.k] = inp.type === 'checkbox' ? inp.checked : inp.value; });
+        const pick = card.querySelector('[data-k=link_pick]').value;
+        if (pick !== '__custom') a.link_url = pick;
+      });
+    };
+    draw();
+    return () => { sync(); return list; };
+  }
+
+  // ----- Couleurs et personnalisation › Polices d'écriture
+  const ZONE_DEFAULT = { headings: 'cormorant-garamond' };
+  const ZONE_SAMPLE = {
+    headings: 'L’exigence comme signature', subtitles: 'NOUVELLE COLLECTION', paragraphs: 'Chaînes, pendentifs et bijoux sertis choisis pièce par pièce.',
+    product_names: 'Chaîne cubaine 12 mm', prices: '45 000 FCFA', nav: 'Chaînes · Bracelets · Grillz', buttons: 'DÉCOUVRIR', section_texts: 'Chaque commande est préparée avec soin.', footer: '© 221 LUXURY · Livraison & retours'
+  };
+  const loadedFonts = new Set();
+  function loadFonts(fonts, sampleOnly) {
+    const fams = fonts.filter(f => f.google && !loadedFonts.has(f.id + (sampleOnly ? ':s' : '')));
+    if (!fams.length) return;
+    fams.forEach(f => loadedFonts.add(f.id + (sampleOnly ? ':s' : '')));
+    for (let i = 0; i < fams.length; i += 12) {
+      const chunk = fams.slice(i, i + 12);
+      const l = document.createElement('link'); l.rel = 'stylesheet';
+      l.href = 'https://fonts.googleapis.com/css2?' + chunk.map(f => 'family=' + encodeURIComponent(f.family).replace(/%20/g, '+') + (sampleOnly ? '' : ':wght@' + f.weights)).join('&') + (sampleOnly ? '&text=' + encodeURIComponent('AaBbCcÉéèàôçLUXRYXDÉCOVIRhijkmnpqstvwxyz0123456789’·—-, :') : '') + '&display=swap';
+      document.head.appendChild(l);
+    }
+  }
+  const stackOf = (f) => f ? `'${f.family}', ${f.cat === 'serif' ? 'Georgia, serif' : f.cat === 'condensed' ? '"Arial Narrow", Arial, sans-serif' : 'Arial, sans-serif'}` : '';
+  async function themeFonts(el) {
+    let doc, t, fonts, zones, byId;
+    const load = async () => {
+      doc = await siteDoc.get('typography');
+      fonts = doc.fonts; zones = doc.zones; byId = Object.fromEntries(fonts.map(f => [f.id, f]));
+      t = structuredClone(doc.draft);
+      loadFonts([t.global, ...Object.values(t.zones || {}), 'cormorant-garamond', 'jost'].map(id => byId[id]).filter(Boolean));
+      draw();
+    };
+    const baseFor = z => byId[t.global] || byId[ZONE_DEFAULT[z] || 'jost'];
+    const eff = z => byId[t.zones?.[z]] || baseFor(z);
+    const save = async (msg) => { try { doc = await siteDoc.save('typography', t); t = structuredClone(doc.draft); draw(); toast(msg); } catch (e) { fail(e); } };
+    const draw = () => {
+      const row = (key, label, cur, inherit) => `<div class="font-row" data-z="${key}"><div class="font-row-main"><div class="font-row-label">${esc(label)}</div><div class="font-row-sample" style="font-family:${esc(stackOf(cur))}">${esc(key === 'global' ? 'Aa — 221 LUXURY' : ZONE_SAMPLE[key])}</div><div class="small muted">${esc(cur?.family || '')}${inherit ? ' · ' + esc(inherit) : ''}</div></div><div class="font-row-actions"><button class="btn btn-sm" data-pick>Choisir</button><button class="btn btn-sm btn-ghost" data-reset ${(key === 'global' ? t.global : t.zones?.[key]) ? '' : 'disabled'}>Réinitialiser</button></div></div>`;
+      el.innerHTML = `<div id="dbar"></div><div class="grid g-2 fonts-grid"><div class="card"><div class="card-head"><h2>Polices du site public</h2></div>
+        <p class="muted small" style="margin-top:-6px">La police principale s’applique à tout le site. Chaque zone peut ensuite recevoir sa propre police, sans modifier les autres. Le gestionnaire n’est jamais modifié.</p>
+        ${row('global', 'Police principale (tout le site)', t.global ? byId[t.global] : null, t.global ? '' : 'Polices d’origine : Cormorant Garamond (titres) et Jost (textes)')}
+        <div class="section-title">Zones indépendantes</div>
+        ${zones.map(([z, l]) => row(z, l, eff(z), t.zones?.[z] ? 'Réglage propre à cette zone' : t.global ? 'Hérite de la police principale' : 'Police d’origine')).join('')}
+        <div style="margin-top:16px"><button class="btn btn-sm btn-danger" id="resetAll">Réinitialiser toute la typographie</button></div></div>
+        <div class="card"><div class="card-head"><h2>Aperçu avant publication</h2></div><div id="fpv"></div><p class="muted small">Polices de secours prévues : si une police ne se charge pas, une police système de la même famille est utilisée.</p></div></div>`;
+      draftBar($('#dbar', el), doc, 'typography', load, '#/');
+      const st = z => `font-family:${esc(stackOf(eff(z)))}`;
+      $('#fpv', el).innerHTML = `<div class="font-preview"><div class="fp-nav" style="${st('nav')}">CHAÎNES&nbsp;&nbsp;BRACELETS&nbsp;&nbsp;GRILLZ&nbsp;&nbsp;NOUVEAUTÉS</div>
+        <div class="fp-hero"><div class="fp-eyebrow" style="${st('subtitles')}">DAKAR · SÉNÉGAL</div><div class="fp-title" style="${st('headings')}">L’exigence<br><em>comme signature</em></div><p style="${st('section_texts')}">Chaînes, pendentifs et bijoux sertis choisis pièce par pièce.</p><span class="fp-btn" style="${st('buttons')}">ACHETER MAINTENANT</span></div>
+        <div class="fp-products">${['Chaîne cubaine', 'Bracelet tennis'].map((n, i) => `<div><div class="fp-img"></div><div class="fp-pname" style="${st('product_names')}">${n}</div><div class="fp-price" style="${st('prices')}">${i ? '32 000' : '45 000'} FCFA</div></div>`).join('')}</div>
+        <p class="fp-par" style="${st('paragraphs')}">Paragraphe : chaque pièce est sélectionnée avec soin et vérifiée avant l’envoi.</p>
+        <div class="fp-foot" style="${st('footer')}">© 221 LUXURY · Livraison &amp; retours · Contact</div></div>`;
+      $$('.font-row', el).forEach(r => {
+        const z = r.dataset.z;
+        r.querySelector('[data-pick]').onclick = () => pickFont(z);
+        r.querySelector('[data-reset]').onclick = () => { if (z === 'global') t.global = null; else t.zones[z] = null; save(z === 'global' ? 'Police principale réinitialisée (brouillon).' : 'Zone réinitialisée (brouillon).'); };
+      });
+      $('#resetAll', el).onclick = async () => { if (!await confirmBox('Réinitialiser toute la typographie ?', 'Toutes les zones reprennent les polices d’origine du site (dans le brouillon, à publier ensuite).', { ok: 'Réinitialiser' })) return; t = { global: null, zones: Object.fromEntries(zones.map(([z]) => [z, null])) }; save('Typographie réinitialisée (brouillon).'); };
+    };
+    const pickFont = (z) => {
+      const label = z === 'global' ? 'Police principale' : zones.find(x => x[0] === z)[1];
+      const current = z === 'global' ? t.global : t.zones[z];
+      const CATS = [['', 'Toutes'], ['serif', 'Avec empattements'], ['sans', 'Sans empattements'], ['condensed', 'Condensées'], ['display', 'Affichage']];
+      loadFonts(fonts, true);
+      const d = drawer('Choisir une police — ' + label, `<div class="search" style="margin-bottom:10px">${icon('search')}<input type="search" id="fq" placeholder="Rechercher une police"></div><div class="chips" id="fc" style="margin-bottom:14px">${CATS.map(([v, l]) => `<span class="chip ${v === '' ? 'on' : ''}" data-c="${v}">${esc(l)}</span>`).join('')}</div><div id="fl" class="font-list"></div>`);
+      let cq = '', cc = '';
+      const list = () => {
+        const sample = z === 'global' ? 'L’exigence comme signature' : ZONE_SAMPLE[z];
+        const rows = fonts.filter(f => (!cc || f.cat === cc || (cc === 'sans' && f.cat === 'display' && false)) && (!cq || (f.family + ' ' + f.note).toLowerCase().includes(cq)));
+        $('#fl', d).innerHTML = rows.map(f => `<button type="button" class="font-item ${f.id === current ? 'on' : ''}" data-f="${f.id}"><span class="font-item-sample" style="font-family:${esc(stackOf(f))}">${esc(sample)}</span><span class="font-item-meta"><strong>${esc(f.family)}</strong> · ${esc(f.note)}${f.id === current ? ' · <em>actuelle</em>' : ''}</span></button>`).join('') || '<p class="muted">Aucune police ne correspond.</p>';
+        $$('.font-item', d).forEach(b => b.onclick = () => {
+          const id = b.dataset.f;
+          if (z === 'global') t.global = id; else t.zones[z] = id;
+          loadFonts([byId[id]]);
+          closeDrawer(); save(`${byId[id].family} appliquée à « ${label} » dans le brouillon. Vérifiez l’aperçu puis publiez.`);
+        });
+      };
+      $('#fq', d).oninput = e => { cq = e.target.value.trim().toLowerCase(); list(); };
+      $('#fc', d).onclick = e => { const c = e.target.closest('[data-c]'); if (!c) return; cc = c.dataset.c; $$('#fc .chip', d).forEach(x => x.classList.toggle('on', x === c)); list(); };
+      list();
+    };
+    await load();
+  }
+
+  // ----- Détails › Détails du site web
+  const IDENTITY_ORIGINAL = {
+    site_name: '221 LUXURY', copyright_name: '221 LUXURY', tab_title: '221 LUXURY — Chaînes, Bagues, Bracelets & Lunettes d’Exception',
+    slogan: 'L’exigence', slogan_accent: 'comme signature',
+    presentation: 'Chaînes, pendentifs et bijoux sertis choisis pièce par pièce. Une exigence née à Dakar, pensée pour ceux qui reconnaissent la qualité au premier regard.',
+    footer_description: 'Bijoux et chaînes sélectionnés avec exigence. 221 LUXURY habille ceux qui ne transigent pas sur les finitions.',
+    announcements: ['Livraison offerte dès 100 000 FCFA', 'Garantie authenticité 221 LUXURY', 'Paiement à la livraison disponible à Dakar']
+  };
+  async function siteIdentity(el) {
+    let doc, v;
+    const load = async () => { doc = await siteDoc.get('identity'); v = structuredClone(doc.draft); draw(); };
+    const draw = () => {
+      const fld = (k, label, max, area, help) => field(label, area ? `<textarea name="${k}" maxlength="${max}" placeholder="${esc(IDENTITY_ORIGINAL[k] || '')}">${esc(v[k] || '')}</textarea>` : `<input type="text" name="${k}" maxlength="${max}" value="${esc(v[k] || '')}" placeholder="${esc(IDENTITY_ORIGINAL[k] || '')}">`, help);
+      el.innerHTML = `<div id="dbar"></div><form id="idf" class="grid g-2 id-grid">
+        <div class="card"><div class="card-head"><h2>Nom et identité</h2></div>
+          ${fld('site_name', 'Nom du site', 80, false, 'Utilisé dans l’onglet du navigateur, le texte alternatif du logo et les partages.')}
+          ${fld('copyright_name', 'Nom affiché dans le pied de page (©)', 80)}
+          ${fld('tab_title', 'Titre de l’onglet du navigateur', 90, false, 'Laissez vide pour reprendre le titre actuel avec le nom du site.')}
+          <p class="muted small">Les champs vides conservent les textes actuels du site (indiqués en gris).</p></div>
+        <div class="card"><div class="card-head"><h2>Logo et favicon</h2></div><div id="idImgs"></div></div>
+        <div class="card"><div class="card-head"><h2>Slogan et textes principaux</h2></div>
+          <div class="row">${fld('slogan', 'Slogan principal', 80)}${fld('slogan_accent', 'Suite du slogan (en italique)', 80)}</div>
+          ${fld('presentation', 'Texte de présentation (bannière principale)', 400, true)}
+          ${fld('footer_description', 'Description de la boutique (pied de page)', 400, true)}</div>
+        <div class="card"><div class="card-head"><h2>Annonces du bandeau supérieur</h2></div><div id="idAnn"></div>
+          <p class="help">N’annoncez que des avantages réellement proposés. Laissez la liste vide pour conserver les annonces actuelles.</p></div>
+      </form><div class="id-actions"><button class="btn btn-primary" id="idSave">Enregistrer dans le brouillon</button></div>`;
+      draftBar($('#dbar', el), doc, 'identity', load, '#/');
+      const imgs = $('#idImgs', el);
+      imgs.append(
+        imagePicker('Logo (en-tête et menu mobile)', v.logo_url || '', 'logo', u => { v.logo_url = u; }, { dark: true, help: 'PNG ou WebP à fond transparent recommandé. Vide = logo actuel.' }),
+        imagePicker('Logo du pied de page (facultatif)', v.logo_footer_url || '', 'logo', u => { v.logo_footer_url = u; }, { dark: true, help: 'Vide = même logo que l’en-tête.' }),
+        imagePicker('Favicon (icône de l’onglet)', v.favicon_url || '', 'favicon', u => { v.favicon_url = u; }, { square: true, help: 'Image carrée ; convertie en PNG 192 × 192.' })
+      );
+      const ann = $('#idAnn', el);
+      const drawAnn = () => {
+        ann.innerHTML = `<div class="items-list">${(v.announcements || []).map((x, i) => `<div class="item-row" data-i="${i}"><input type="text" maxlength="90" value="${esc(x)}" placeholder="${esc(IDENTITY_ORIGINAL.announcements[i] || '')}"><div class="item-ops"><button type="button" class="icon-btn" data-del aria-label="Retirer">${icon('trash')}</button></div></div>`).join('') || `<p class="muted small">Annonces actuelles : ${IDENTITY_ORIGINAL.announcements.map(esc).join(' · ')}</p>`}</div><button type="button" class="btn btn-sm" data-add ${(v.announcements || []).length >= 6 ? 'disabled' : ''}>${icon('plus')} Ajouter une annonce</button>`;
+        ann.oninput = () => { v.announcements = $$('.item-row input', ann).map(i => i.value); };
+        $$('[data-del]', ann).forEach(b => b.onclick = () => { v.announcements.splice(Number(b.closest('.item-row').dataset.i), 1); drawAnn(); });
+        ann.querySelector('[data-add]').onclick = () => { v.announcements = [...(v.announcements || []), '']; drawAnn(); };
+      };
+      drawAnn();
+      $('#idSave', el).onclick = e => busy(e.currentTarget, async () => {
+        const o = formData($('#idf', el));
+        for (const k of ['site_name', 'copyright_name', 'tab_title', 'slogan', 'slogan_accent', 'presentation', 'footer_description']) v[k] = (o[k] || '').trim();
+        v.announcements = (v.announcements || []).map(x => x.trim()).filter(Boolean);
+        try { doc = await siteDoc.save('identity', v); v = structuredClone(doc.draft); toast('Enregistré dans le brouillon. Vérifiez avec « Aperçu sur le site » puis publiez.'); draw(); } catch (er) { fail(er); }
+      });
+    };
+    await load();
+  }
+
   // ---------------------------------------------------------------- I. Couleurs et personnalisation
   const THEME_FIELDS = {
-    public: [['primary', 'Couleur principale (or)', '#c9a25f'], ['secondary', 'Couleur secondaire', '#e9d29c'], ['highlight', 'Mise en avant', '#96773c'], ['button_bg', 'Fond des boutons', '#c9a25f'], ['button_text', 'Texte des boutons', '#201a10'], ['text', 'Texte principal', '#211d17'], ['text_muted', 'Texte secondaire', '#6b6459'], ['background', 'Arrière-plan', '#faf8f4'], ['background_alt', 'Arrière-plan alterné', '#f1e6d2'], ['card', 'Cartes', '#ffffff'], ['border', 'Bordures', '#ddd7cb']],
+    public: [['primary', 'Couleur d’accent (sections blanches)', '#0b0b0b'], ['secondary', 'Couleur d’accent (sections noires)', '#ffffff'], ['highlight', 'Sur-titres', '#5c5c5c'], ['button_bg', 'Fond des boutons', '#0b0b0b'], ['button_text', 'Texte des boutons', '#ffffff'], ['text', 'Texte principal et sections noires', '#0b0b0b'], ['text_muted', 'Texte secondaire', '#5e5e5b'], ['background', 'Arrière-plan', '#ffffff'], ['background_alt', 'Arrière-plan alterné', '#f4f4f2'], ['card', 'Cartes', '#ffffff'], ['border', 'Bordures', '#dcdcd8']],
     manager: [['primary', 'Couleur principale', '#c9a96e'], ['secondary', 'Couleur secondaire', '#e8c87a'], ['background', 'Fond général', '#0b0a09'], ['surface', 'Surfaces', '#131210'], ['nav', 'Navigation', '#0f0e0c'], ['nav_text', 'Texte de navigation', '#b8b0a4'], ['button_bg', 'Boutons', '#c9a96e'], ['button_text', 'Texte des boutons', '#17140f'], ['card', 'Cartes', '#191714'], ['active', 'Élément actif', '#c9a96e'], ['text', 'Texte', '#f0ece4'], ['text_muted', 'Texte secondaire', '#8f877b']]
   };
   const PRESETS = {
-    public: { 'Champagne (actuel)': {}, 'Ivoire et noir': { primary: '#b08d57', secondary: '#d9c39a', highlight: '#7a5f35', button_bg: '#17140f', button_text: '#f4efe4', background: '#fbfaf7', background_alt: '#efebe3' }, 'Rose poudré': { primary: '#b9877a', secondary: '#e8cfc6', highlight: '#8a5a4f', button_bg: '#b9877a', button_text: '#ffffff', background: '#fbf7f5', background_alt: '#f3e6e1' }, 'Émeraude': { primary: '#2f6b55', secondary: '#c9b27c', highlight: '#1f4a3b', button_bg: '#2f6b55', button_text: '#ffffff', background: '#f8f8f4', background_alt: '#e7ece6' } },
+    public: { 'Noir et blanc (actuel)': {}, 'Champagne (ancien thème)': { primary: '#c9a25f', secondary: '#e9d29c', highlight: '#96773c', button_bg: '#c9a25f', button_text: '#201a10', text: '#211d17', text_muted: '#6b6459', background: '#faf8f4', background_alt: '#f1e6d2', card: '#ffffff', border: '#ddd7cb' }, 'Ivoire et noir': { primary: '#b08d57', secondary: '#d9c39a', highlight: '#7a5f35', button_bg: '#17140f', button_text: '#f4efe4', background: '#fbfaf7', background_alt: '#efebe3' }, 'Rose poudré': { primary: '#b9877a', secondary: '#e8cfc6', highlight: '#8a5a4f', button_bg: '#b9877a', button_text: '#ffffff', background: '#fbf7f5', background_alt: '#f3e6e1' }, 'Émeraude': { primary: '#2f6b55', secondary: '#c9b27c', highlight: '#1f4a3b', button_bg: '#2f6b55', button_text: '#ffffff', background: '#f8f8f4', background_alt: '#e7ece6' } },
     manager: { 'Noir et or (actuel)': {}, 'Graphite': { background: '#121417', surface: '#181b1f', card: '#1e2227', nav: '#0e1013', primary: '#d4b27a', active: '#d4b27a', button_bg: '#d4b27a' }, 'Clair': { background: '#f6f4ef', surface: '#ffffff', card: '#ffffff', nav: '#17140f', nav_text: '#cfc6b6', text: '#1d1a15', text_muted: '#6b6459', primary: '#96773c', active: '#e9d29c', button_bg: '#17140f', button_text: '#f4efe4' } }
   };
   const lum = hex => { const c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(v => v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
   const contrast = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + .05) / (y + .05); };
   VIEWS.theme = async (el, sub) => {
+    const tabsHtml = cur => `<div class="tabs"><button class="${cur === 'public' ? 'on' : ''}" onclick="location.hash='#/theme'">Site public</button><button class="${cur === 'manager' ? 'on' : ''}" onclick="location.hash='#/theme/manager'">Gestionnaire</button><button class="${cur === 'fonts' ? 'on' : ''}" onclick="location.hash='#/theme/fonts'">Polices d’écriture</button></div>`;
+    if (sub === 'fonts') {
+      header('Couleurs et personnalisation', 'Polices du site public, par zone, avec aperçu avant publication');
+      el.innerHTML = tabsHtml('fonts') + '<div id="fontsBox"></div>';
+      return themeFonts($('#fontsBox', el));
+    }
     const scope = sub === 'manager' ? 'manager' : 'public';
     header('Couleurs et personnalisation', 'Le site public et le gestionnaire se personnalisent séparément');
     const saved = await api('theme');
     const defs = THEME_FIELDS[scope];
     let tokens = { ...Object.fromEntries(defs.map(([k, , dft]) => [k, dft])), ...(saved[scope] || {}) };
-    el.innerHTML = `<div class="tabs"><button class="${scope === 'public' ? 'on' : ''}" onclick="location.hash='#/theme'">Site public</button><button class="${scope === 'manager' ? 'on' : ''}" onclick="location.hash='#/theme/manager'">Gestionnaire</button></div>
+    el.innerHTML = `${tabsHtml(scope)}
       <div class="grid g-2"><div class="card"><div class="card-head"><h2>Palette</h2></div><div class="chips" id="presets" style="margin-bottom:18px">${Object.keys(PRESETS[scope]).map(n => `<span class="chip" data-p="${esc(n)}">${esc(n)}</span>`).join('')}</div><form id="tform">${defs.map(([k, l]) => `<div class="field"><label>${esc(l)}</label><div class="color-field"><input type="color" name="${k}" value="${esc(tokens[k])}"><input type="text" data-hex="${k}" value="${esc(tokens[k])}" maxlength="7" style="max-width:120px;font-family:monospace"></div></div>`).join('')}</form><div id="cwarn"></div></div>
       <div class="card"><div class="card-head"><h2>Aperçu immédiat</h2></div><div id="tpv"></div></div></div>`;
     $('#actions').innerHTML = `<button class="btn" id="resetT">Réinitialiser</button><button class="btn btn-primary" id="saveT">Enregistrer</button>`;
@@ -1061,7 +1426,13 @@
   });
 
   // ---------------------------------------------------------------- K. Détails
-  VIEWS.details = async (el) => {
+  VIEWS.details = async (el, sub) => {
+    const dtabs = cur => `<div class="tabs"><button class="${cur === 'info' ? 'on' : ''}" onclick="location.hash='#/details'">Vue d’ensemble</button><button class="${cur === 'site' ? 'on' : ''}" onclick="location.hash='#/details/site'">Détails du site web</button></div>`;
+    if (sub === 'site') {
+      header('Détails', 'Identité de la boutique sur le site public : nom, logo, favicon, slogans');
+      el.innerHTML = dtabs('site') + '<div id="idBox"></div>';
+      return siteIdentity($('#idBox', el));
+    }
     header('Détails', 'Informations essentielles sur 221 LUXURY', `<button class="btn btn-sm" id="rf">${icon('refresh')}<span>Actualiser</span></button>`);
     $('#rf').onclick = () => navigate();
     const [d, log] = await Promise.all([api('details'), api('activity?limit=200').catch(() => [])]);
@@ -1070,7 +1441,7 @@
     const block = (title, rows, note) => `<div class="card"><h2>${esc(title)}</h2>${rows ? `<dl class="dl">${sort(rows).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}${note ? `<p class="muted small" style="margin-top:12px">${note}</p>` : ''}</div>`;
     const na = '<span class="muted">Installation en attente</span>';
     const ok = v => v ? badge('ok', 'Opérationnel') : badge('failed', 'Indisponible');
-    el.innerHTML = `<div class="grid g-2">
+    el.innerHTML = dtabs('info') + `<div class="grid g-2">
       ${block('Activité commerciale', m ? [['Commandes en attente', m.pending], ['Commandes terminées', m.completed], ['Codes promo actifs', m.activePromos], ['Commissions en attente', `${m.pendingCommissions} · ${money(m.pendingCommissionsAmount)}`], ['Montant total des commandes', money(m.amount)], ['Nombre total de commandes', m.orders], ['Paniers abandonnés', m.abandonedCarts]] : null, m ? '' : 'Disponible après l’installation complémentaire de la base.')}
       ${block('Catalogue', c ? [['Catégories', c.categories ?? na], ['Étiquettes', c.labels ?? na], ['Produits actifs', c.active], ['Produits désactivés', c.inactive], ['Produits en rupture de stock', c.outOfStock], ['Produits en stock faible', c.lowStock], ['Sections', c.sections ?? na], ['Total des produits', c.products], ['Variantes (tailles)', c.variants], ['Variantes personnalisées', c.customVariants ?? na]] : null, c ? '' : 'Le catalogue sera lu dès que la connexion serveur à la base sera autorisée.')}
       ${block('État technique', [['Base de données', ok(sv.database === 'ok') + (sv.database !== 'ok' ? ` <span class="muted small">${esc(sv.database)}</span>` : '')], ['Disponibilité du site', d.site?.ok ? `${badge('ok', 'Opérationnel')} <span class="muted small">HTTP ${d.site.status} · ${d.site.ms} ms · vérifié ${fdate(d.site.checkedAt)}</span>` : `${badge('failed', 'Injoignable')} <span class="muted small">${esc(d.site?.status || d.site?.error || '')}</span>`], ['Installation complémentaire', sv.migration === 'installed' ? badge('ok', 'Installée') : badge('pending', 'En attente')], ['Sauvegardes', badge('pending', 'Non vérifiées')], ['Synchronisation du catalogue', sv.database === 'ok' ? 'Lecture directe de la base (temps réel)' : na]], esc(d.backups.note))}
@@ -1084,7 +1455,7 @@
   // ---------------------------------------------------------------- boot
   (async () => {
     window.__LUX221_RENDER_ONLY__ = true;
-    const s = document.createElement('script'); s.src = '/221-luxury-v2-bridge.js?v=2.0.0'; document.head.appendChild(s);
+    const s = document.createElement('script'); s.src = '/221-luxury-v2-bridge.js?v=3.0.0'; document.head.appendChild(s);
     try { const st = await api('auth/status'); state.authed = st.authenticated; if (!st.configured && !st.authenticated) return renderLogin('L’accès par code n’est pas encore configuré sur ce déploiement.'); }
     catch { state.authed = false; }
     if (state.authed) startApp(); else renderLogin();

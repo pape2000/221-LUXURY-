@@ -430,3 +430,107 @@ test('livraison : modes du site par défaut, ajout/modification/désactivation, 
   assert.equal(d.status, 200);
   assert.ok(!(await shop('GET', 'config')).json.data.deliveryModes.some(m => m.key === 'express-test'), 'mode supprimé retiré du site');
 });
+
+// ------------------------------------------------------------------ documents du site (accueil, polices, identité)
+test('mise en page : défaut du site, brouillon, publication, version précédente, annulation', async () => {
+  const cookie = await login();
+  const g = await admin('GET', 'site/layout', { cookie });
+  assert.equal(g.status, 200, g.text);
+  const ids = g.json.data.draft.blocks.map(b => b.id);
+  assert.deepEqual(ids.slice(0, 3), ['hero', 'strip', 'collections']);
+  assert.equal(ids.indexOf('pourquoi'), ids.indexOf('communaute') + 1, '« Pourquoi nous choisir ? » après les artistes');
+  assert.equal(ids.at(-1), 'livraison', 'livraison juste avant le pied de page');
+  assert.equal(g.json.data.draft.blocks.find(b => b.id === 'selection').visible, false, 'doublon désactivé par défaut');
+  // brouillon : désactivation d'une section sans perte de contenu + ordre modifié
+  const blocks = g.json.data.draft.blocks.map(b => b.id === 'communaute' ? { ...b, visible: false } : b.id === 'collections' ? { ...b, content: { heading: 'Nos univers' } } : b);
+  [blocks[2], blocks[3]] = [blocks[3], blocks[2]];
+  const p = await admin('PUT', 'site/layout', { cookie, body: { value: { blocks } } });
+  assert.equal(p.status, 200, p.text);
+  assert.equal(p.json.data.hasUnpublished, true);
+  // le site public ne voit pas le brouillon
+  let cfg = (await shop('GET', 'config')).json.data.site;
+  assert.equal(cfg.layout.blocks.find(b => b.id === 'communaute').visible, true, 'brouillon invisible sur le site');
+  // publication
+  const pub = await admin('POST', 'site/layout/publish', { cookie, body: {} });
+  assert.equal(pub.json.data.hasUnpublished, false);
+  cfg = (await shop('GET', 'config')).json.data.site;
+  assert.equal(cfg.layout.blocks.find(b => b.id === 'communaute').visible, false, 'section désactivée après publication');
+  assert.equal(cfg.layout.blocks[2].id, 'nouveautes');
+  assert.equal(cfg.layout.blocks.find(b => b.id === 'collections').content.heading, 'Nos univers');
+  // réactivation : la section revient avec ses informations
+  const re = cfg.layout.blocks.map(b => b.id === 'communaute' ? { ...b, visible: true } : b);
+  await admin('PUT', 'site/layout', { cookie, body: { value: { blocks: re } } });
+  await admin('POST', 'site/layout/publish', { cookie, body: {} });
+  cfg = (await shop('GET', 'config')).json.data.site;
+  assert.equal(cfg.layout.blocks.find(b => b.id === 'communaute').visible, true);
+  assert.equal(cfg.layout.blocks.find(b => b.id === 'collections').content.heading, 'Nos univers', 'contenu conservé');
+  // version précédente puis annulation
+  const rv = await admin('POST', 'site/layout/revert', { cookie, body: {} });
+  assert.equal(rv.json.data.draft.blocks.find(b => b.id === 'communaute').visible, false, 'version précédente dans le brouillon');
+  const ds = await admin('POST', 'site/layout/discard', { cookie, body: {} });
+  assert.equal(ds.json.data.draft.blocks.find(b => b.id === 'communaute').visible, true, 'brouillon annulé');
+  assert.ok(fake.db.mgr_activity_log.some(l => l.action === 'site.layout.publish'));
+});
+
+test('mise en page : validation (section inconnue, lien dangereux, artiste non validé, sections jamais perdues)', async () => {
+  const cookie = await login();
+  assert.equal((await admin('PUT', 'site/layout', { cookie, body: { value: { blocks: [{ id: 'inconnue' }] } } })).status, 400);
+  assert.equal((await admin('PUT', 'site/layout', { cookie, body: { value: { blocks: [{ id: 'hero', content: { button_link: 'javascript:alert(1)' } }] } } })).status, 400);
+  const art = { id: 'pourquoi', visible: true, content: { artists: [{ name: 'Artiste test', photo: 'https://x.test/a.jpg', active: true, validated: false }] } };
+  const r = await admin('PUT', 'site/layout', { cookie, body: { value: { blocks: [art] } } });
+  assert.equal(r.status, 400); assert.match(r.json.message, /validées par vous/);
+  art.content.artists[0].validated = true;
+  const ok = await admin('PUT', 'site/layout', { cookie, body: { value: { blocks: [art] } } });
+  assert.equal(ok.status, 200, ok.text);
+  const b = ok.json.data.draft.blocks;
+  assert.equal(b.length, 12, 'toutes les sections intégrées sont conservées');
+  assert.equal(b.find(x => x.id === 'collections').visible, false, 'section absente => conservée, masquée');
+  assert.equal(b[0].content.artists[0].name, 'Artiste test');
+});
+
+test('polices : catalogue fermé, zones indépendantes, variables et polices de secours', async () => {
+  const cookie = await login();
+  const g = await admin('GET', 'site/typography', { cookie });
+  assert.ok(g.json.data.fonts.length >= 30); assert.equal(g.json.data.zones.length, 9);
+  assert.equal((await admin('PUT', 'site/typography', { cookie, body: { value: { global: 'comic-sans' } } })).status, 400);
+  const v = { global: 'inter', zones: { headings: 'playfair-display', prices: 'space-grotesk' } };
+  await admin('PUT', 'site/typography', { cookie, body: { value: v } });
+  assert.equal((await shop('GET', 'config')).json.data.site.typography, null, 'brouillon non publié');
+  await admin('POST', 'site/typography/publish', { cookie, body: {} });
+  const t = (await shop('GET', 'config')).json.data.site.typography;
+  assert.match(t.vars['--lux-font-global'], /^'Inter', .*sans-serif$/);
+  assert.match(t.vars['--lux-font-headings'], /^'Playfair Display', .*serif$/);
+  assert.ok(!('--lux-font-paragraphs' in t.vars), 'zone non réglée : hérite');
+  assert.match(t.css, /^https:\/\/fonts\.googleapis\.com\/css2\?family=Inter.*display=swap$/);
+  const again = await admin('GET', 'site/typography', { cookie });
+  assert.equal(again.json.data.draft.zones.headings, 'playfair-display', 'réglage retrouvé après actualisation');
+});
+
+test('identité : validation, publication, image envoyée au stockage, SVG refusé', async () => {
+  const cookie = await login();
+  assert.equal((await admin('PUT', 'site/identity', { cookie, body: { value: { logo_url: 'http://insecure.test/l.png' } } })).status, 400);
+  const png = 'data:image/png;base64,' + Buffer.from('fakepng').toString('base64');
+  const up = await admin('POST', 'site/media', { cookie, body: { dataUrl: png, kind: 'logo' } });
+  assert.equal(up.status, 200, up.text); assert.match(up.json.data.url, /^https:\/\/.+\/storage\/v1\/object\/public\/.+\/site\/logo\/.+\.png$/);
+  assert.equal((await admin('POST', 'site/media', { cookie, body: { dataUrl: 'data:image/svg+xml;base64,PHN2Zz4=', kind: 'logo' } })).status, 400);
+  await admin('PUT', 'site/identity', { cookie, body: { value: { site_name: 'Maison 221', logo_url: up.json.data.url, slogan: 'Le luxe', announcements: ['Annonce A', ' '] } } });
+  await admin('POST', 'site/identity/publish', { cookie, body: {} });
+  const id = (await shop('GET', 'config')).json.data.site.identity;
+  assert.equal(id.site_name, 'Maison 221'); assert.equal(id.logo_url, up.json.data.url); assert.deepEqual(id.announcements, ['Annonce A']);
+  assert.equal((await admin('GET', 'site/inconnu', { cookie })).status, 404);
+});
+
+test('aperçu des brouillons : réservé à une session valide, jamais mis en cache', async () => {
+  const cookie = await login();
+  await admin('PUT', 'site/identity', { cookie, body: { value: { site_name: 'Brouillon secret' } } });
+  const anon = await shop('GET', 'config', { query: { preview: '1' } });
+  assert.equal(anon.json.data.site.preview, false); assert.equal(anon.json.data.site.identity, null, 'visiteur : version publiée');
+  assert.match(anon.headers['cache-control'], /no-store/);
+  const me = await shop('GET', 'config', { cookie, query: { preview: '1' } });
+  assert.equal(me.json.data.site.preview, true); assert.equal(me.json.data.site.identity.site_name, 'Brouillon secret');
+  await admin('POST', 'auth/logout', { cookie, body: {} });
+  const after = await shop('GET', 'config', { cookie, query: { preview: '1' } });
+  assert.equal(after.json.data.site.preview, false, 'session révoquée : plus d’aperçu');
+  const pub = await shop('GET', 'config');
+  assert.match(pub.headers['cache-control'], /s-maxage=10/);
+});

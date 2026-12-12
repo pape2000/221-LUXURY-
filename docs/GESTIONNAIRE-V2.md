@@ -68,9 +68,34 @@ Sans migration, le gestionnaire fonctionne en mode « installation en attente »
 ## Tests
 
 ```bash
-node --test tests/api.test.mjs                     # 24 tests API (faux Supabase en mémoire)
+node --test tests/api.test.mjs                     # 37 tests API (faux Supabase en mémoire)
 bash tests/sql/run.sh                              # migration + RLS + retour arrière sur PostgreSQL local
-node tests/ui.smoke.mjs                            # 40 vérifications navigateur (ordinateur + téléphone)
-node tests/bridge.smoke.mjs                        # 13 vérifications sur la vraie page publique (aucun e-mail réel)
+node tests/ui.smoke.mjs                            # 73 vérifications navigateur (ordinateur + téléphone)
+node tests/bridge.smoke.mjs                        # 17 vérifications sur la vraie page publique (aucun e-mail réel)
+node tests/checkout.smoke.mjs                      # 36 vérifications du bouton « Confirmer la commande »
+node tests/site.smoke.mjs                          # 36 vérifications : site premium + Sections, Polices, Détails du site web
 node tests/ui-server.mjs                           # serveur local de démonstration (données de test)
 ```
+
+## Site public premium et autonomie (v3)
+
+### Direction artistique
+- `221-luxury-premium.css` : palette noir et blanc, sections noires et blanches alternées, typographies, boutons adaptés au ton de chaque section, animations discrètes. Chargée après les styles d'origine dans `static-index.html` ; la retirer rétablit l'ancien rendu. Les photos des produits ne sont jamais filtrées.
+- Deux nouvelles sections dans `static-index.html` : « Pourquoi nous choisir ? » (artistes, après la communauté et la vidéo « Notre maison ») et « Livraison — votre satisfaction, notre priorité » (juste avant le pied de page). Leurs textes par défaut ne reprennent que des engagements déjà annoncés sur le site.
+- Prévisualisation Vercel : `api/public.js` sert la page de la branche (production inchangée : elle lit toujours sa propre page).
+
+### Documents du site (aucune nouvelle table, aucune migration)
+Stockés dans `mgr_settings` : `site.<doc>` (publié), `site.<doc>.draft` (brouillon), `site.<doc>.previous` (version précédente).
+
+| Document | Gestionnaire | Contenu |
+|---|---|---|
+| `layout` | Sections › Page d'accueil | ordre, visibilité et textes des 12 sections de l'accueil, artistes, informations de livraison ; sections personnalisées de la bibliothèque intégrées à l'ordre |
+| `typography` | Couleurs et personnalisation › Polices d'écriture | police principale + 9 zones indépendantes (catalogue fermé de 42 polices, piles de secours) |
+| `identity` | Détails › Détails du site web | nom, nom du pied de page, titre d'onglet, logo, logo du pied de page, favicon, slogan, présentation, description, annonces |
+
+Routes : `GET/PUT /api/admin/site/<doc>`, `POST /api/admin/site/<doc>/publish|discard|revert`, `POST /api/admin/site/media` (images → stockage existant, dossier `<boutique>/site/`).
+Aperçu : `/?apercu=1` affiche les brouillons uniquement avec une session valide du gestionnaire (réponse `no-store`).
+Règles : désactiver une section ne supprime rien ; la suppression définitive (sections personnalisées) exige de saisir le nom de la section ; un champ vide conserve le texte d'origine du site et sa traduction anglaise ; une fiche artiste n'est affichée que si elle est active, validée par la boutique et dotée d'une photo.
+
+### Tests ajoutés
+`tests/api.test.mjs` (documents du site, validation, aperçu réservé), `tests/site.smoke.mjs` (vrais clics : sections, artistes, livraison, polices, détails du site web, aperçu, publication, persistance, téléphone), `tests/checkout.smoke.mjs` (bouton « Confirmer la commande »).

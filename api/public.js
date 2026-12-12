@@ -1,9 +1,20 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+// Production : la page est lue depuis le domaine de production (comportement d'origine, inchangé).
+// Prévisualisation et développement : la page de CETTE branche est servie, pour que chaque
+// modification du site public soit visible et vérifiable avant toute mise en production.
+async function storefront() {
+  if (process.env.VERCEL_ENV === 'production') {
+    return fetch('https://221-luxury-beige.vercel.app/static-index.html', { cache: 'no-store', headers: { accept: 'text/html' } });
+  }
+  const html = await readFile(path.join(process.cwd(), 'static-index.html'), 'utf8');
+  return new Response(html, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+}
+
 export default async function handler(req, res) {
   try {
-    const upstream = await fetch('https://221-luxury-beige.vercel.app/static-index.html', {
-      cache: 'no-store',
-      headers: { accept: 'text/html' }
-    });
+    const upstream = await storefront();
 
     if (!upstream.ok || !upstream.body) {
       throw new Error('Static storefront HTTP ' + upstream.status);
@@ -25,7 +36,7 @@ export default async function handler(req, res) {
 <script src="/supabase-config.js?v=live-final"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="/221-luxury-supabase-runtime.js?v=live-final-2"></script>
-<script src="/221-luxury-v2-bridge.js?v=2.0.1" defer></script>
+<script src="/221-luxury-v2-bridge.js?v=3.0.0" defer></script>
 `;
 
     while (true) {

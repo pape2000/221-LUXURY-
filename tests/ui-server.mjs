@@ -48,7 +48,7 @@ const server = http.createServer(async (req, res) => {
   if (req.headers.cookie) req.headers.cookie = req.headers.cookie.replace('mgr221_session', '__Host-mgr221_session');
   const m = /^\/api\/(admin|shop)\/(.*)$/.exec(u.pathname);
   if (m) { req.url = `/api/${m[1]}?route=${encodeURIComponent(m[2])}&${u.searchParams}`; return (m[1] === 'admin' ? admin : shop)(req, res); }
-  if (u.pathname === '/site') {
+  if (u.pathname === '/site' || u.pathname === '/') {
     // Reproduit api/public.js : page publique + scripts injectés (dont le pont v2).
     const html = fs.readFileSync(path.join(ROOT, 'static-index.html'), 'utf8');
     const prelude = '<script>var handleFirebaseRedirect=window.handleFirebaseRedirect=window.handleFirebaseRedirect||function(){};<\/script>';
@@ -56,7 +56,7 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     return res.end(html.replace('<head>', '<head>' + prelude).replace('</head>', inject + '</head>'));
   }
-  let file = u.pathname === '/gestionnaire-v2' || u.pathname === '/' ? '/admin/index.html' : u.pathname;
+  let file = u.pathname === '/gestionnaire-v2' ? '/admin/index.html' : u.pathname;
   file = path.join(ROOT, path.normalize(file));
   if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.statusCode = 404; return res.end('404'); }
   res.setHeader('Content-Type', TYPES[path.extname(file)] || 'application/octet-stream');

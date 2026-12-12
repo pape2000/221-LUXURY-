@@ -150,7 +150,7 @@
     }
     var ctx = { products: config.products || {}, categories: config.categories || [] };
     var groups = {};
-    config.sections.forEach(function (s) { (groups[s.placement] = groups[s.placement] || []).push(s); });
+    config.sections.forEach(function (s) { if (layoutIds['c:' + s.id]) return; (groups[s.placement] = groups[s.placement] || []).push(s); });
     Object.keys(groups).forEach(function (placement) {
       var anchor, where;
       if (placement === 'shop_top') { anchor = shop; where = 'afterbegin'; }
@@ -346,23 +346,260 @@
     ['custName', 'custPhone', 'custEmail'].forEach(function (id) { var el = document.getElementById(id); if (el) el.addEventListener('change', function () { if (document.getElementById('lux2Consent').checked) syncCart(); }); });
   }
 
+  // 9. Documents du site : mise en page de l'accueil, polices d'écriture, détails du site web.
+  //    Gérés depuis le gestionnaire (Sections, Couleurs et personnalisation › Polices, Détails du site web).
+  //    Règle : un champ vide conserve le texte d'origine du site (et sa traduction anglaise).
+  var PREVIEW = /[?&]apercu=1(&|$)/.test(location.search);
+  function setText(el, value) {
+    if (!el || value == null || value === '') return;
+    if (el.dataset.luxText === value) return; // déjà appliqué (le texte affiché peut être sa traduction anglaise)
+    el.textContent = value; // nouveaux nœuds : la traduction automatique ne réécrit pas ce texte
+    el.dataset.luxText = value;
+  }
+  function setLink(a, text, href) {
+    if (!a) return;
+    if (text) setText(a, text);
+    var h = safeUrl(href);
+    if (h && a.getAttribute('href') !== h) a.setAttribute('href', h);
+  }
+  var BLOCK_TEXT = { promo: '.promo-band p', maison: '.split-copy p.lede' };
+  function applyBlockContent(id, el, c) {
+    if (!c) return;
+    setText(el.querySelector('.eyebrow'), c.eyebrow);
+    if (id !== 'hero') setText(el.querySelector('h2, .display-2'), c.heading);
+    if (id !== 'hero') setText(el.querySelector(BLOCK_TEXT[id] || 'p.lede'), c.text);
+    if (id === 'hero') {
+      var hb = el.querySelectorAll('.hero-cta .btn');
+      setLink(hb[0], c.button_text, c.button_link); setLink(hb[1], c.button2_text, c.button2_link);
+    } else if (c.button_text || c.button_link) {
+      setLink(el.querySelector('.text-center a.btn, .promo-band a.btn'), c.button_text, c.button_link);
+    }
+    if (id === 'maison') { var stats = el.querySelector('.split-stats'); if (stats) stats.classList.toggle('lux-off', c.show_stats === false); }
+    if (id === 'strip' && c.items && c.items.length) {
+      var track = el.querySelector('.strip-track');
+      var sig = JSON.stringify(c.items);
+      if (track && track.dataset.luxSig !== sig) {
+        track.innerHTML = c.items.concat(c.items).map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
+        track.dataset.luxSig = sig;
+      }
+    }
+    if (id === 'pourquoi') return renderArtists(el, c);
+    if (id === 'livraison') renderDeliveryBlock(el, c);
+    return true;
+  }
+  function renderArtists(el, c) {
+    var list = (c.artists || []).filter(function (a) { return a.active && a.validated && a.photo; });
+    var box = el.querySelector('#luxWhyList');
+    if (!box) return false;
+    var sig = JSON.stringify(list);
+    if (box.dataset.luxSig !== sig) {
+      box.innerHTML = list.map(function (a, i) {
+        var link = a.link_text && safeUrl(a.link_url) ? '<a class="btn btn-solid" href="' + esc(safeUrl(a.link_url)) + '">' + esc(a.link_text) + '</a>' : '';
+        return '<article class="lux-artist ' + (a.layout === 'image-right' ? 'image-right' : 'image-left') + '" data-artist="' + esc(a.id) + '">' +
+          '<figure class="lux-artist-visual"><div class="lux-artist-photo"><img src="' + esc(safeUrl(a.photo)) + '" alt="' + esc(a.name) + '" loading="lazy" decoding="async"></div>' +
+          (safeUrl(a.photo_small) ? '<div class="lux-artist-small"><img src="' + esc(safeUrl(a.photo_small)) + '" alt="" loading="lazy" decoding="async"></div>' : '') + '</figure>' +
+          '<div class="lux-artist-copy"><span class="lux-artist-index">' + String(i + 1).padStart(2, '0') + ' / ' + String(list.length).padStart(2, '0') + '</span>' +
+          '<h3 class="lux-artist-name">' + esc(a.name) + '</h3>' + (a.role ? '<span class="lux-artist-role">' + esc(a.role) + '</span>' : '') +
+          (a.description ? '<p class="lux-artist-desc">' + esc(a.description).replace(/\n/g, '<br>') + '</p>' : '') +
+          (a.style ? '<div class="lux-artist-style"><span>Son univers</span><p>' + esc(a.style) + '</p></div>' : '') + link + '</div></article>';
+      }).join('');
+      box.dataset.luxSig = sig;
+    }
+    return list.length > 0;
+  }
+  function priceText(n) {
+    n = Number(n) || 0;
+    if (!n) return 'Gratuit';
+    try { if (typeof window.__221LuxuryMoney === 'function') return window.__221LuxuryMoney(n); } catch (e) {}
+    return money(n);
+  }
+  function renderDeliveryBlock(el, c) {
+    var modesBox = el.querySelector('#luxDeliveryModes');
+    if (modesBox) {
+      var modes = c.show_modes === false ? [] : ((config && config.deliveryModes) || []);
+      var msig = JSON.stringify(modes) + '|' + priceText(1000) + '|' + document.documentElement.lang;
+      if (modesBox.dataset.luxSig !== msig) {
+        modesBox.innerHTML = modes.map(function (m) {
+          var zones = (m.zones || []).join(', ');
+          return '<div class="lux-mode"><b>' + esc(m.label) + '</b><em>' + esc(priceText(m.price)) + '</em>' +
+            ((m.description || zones) ? '<span>' + esc(m.description || '') + (zones && (m.description || '').indexOf(zones) < 0 ? (m.description ? ' · ' : '') + esc(zones) : '') + '</span>' : '') + '</div>';
+        }).join('');
+        modesBox.dataset.luxSig = msig;
+      }
+    }
+    var items = el.querySelector('#luxDeliveryItems');
+    if (items && Array.isArray(c.items)) {
+      var isig = JSON.stringify(c.items);
+      if (items.dataset.luxSig !== isig) {
+        items.innerHTML = c.items.map(function (x) { return '<li><strong>' + esc(x.title) + '</strong><span>' + esc(x.text) + '</span></li>'; }).join('');
+        items.dataset.luxSig = isig;
+        items.classList.toggle('lux-off', !c.items.length);
+      }
+    }
+    var fig = el.querySelector('.lux-delivery-media');
+    if (fig) {
+      var src = safeUrl(c.image_url);
+      fig.hidden = !src;
+      var img = fig.querySelector('img');
+      if (src && img.getAttribute('src') !== src) img.setAttribute('src', src);
+    }
+  }
+  function toneOf(el) {
+    var t = el.matches('.lux-custom-block') ? el.firstElementChild : el;
+    return t && (t.matches('.tone-dark, .hero, .lux2-dark, .lux-delivery')) ? 'dark' : 'light';
+  }
+  function markSeams(home) {
+    var prev = null;
+    Array.prototype.forEach.call(home.children, function (el) {
+      if (el.classList.contains('lux-off') || el.hidden || el.matches('script, style')) return;
+      if (!el.firstElementChild && !el.matches('section, .strip')) return;
+      var tone = toneOf(el);
+      el.classList.toggle('lux-seam', !!prev && prev === tone && !el.matches('.strip'));
+      prev = tone;
+    });
+  }
+  var layoutIds = {};
+  function applyLayout(layout) {
+    var home = document.getElementById('view-home');
+    if (!home || !layout || !Array.isArray(layout.blocks)) return;
+    var custom = {};
+    (config.sections || []).forEach(function (s) { custom['c:' + s.id] = s; });
+    var ctx = { products: config.products || {}, categories: config.categories || [] };
+    var ordered = [];
+    layoutIds = {};
+    layout.blocks.forEach(function (b) {
+      var el;
+      if (b.id.indexOf('c:') === 0) {
+        var sec = custom[b.id];
+        if (!sec || sec.placement === 'shop_top') return;
+        layoutIds[b.id] = true;
+        el = home.querySelector('[data-lux-block="' + b.id + '"]');
+        var html = renderSection(sec, ctx);
+        if (!el) { el = document.createElement('div'); el.className = 'lux-custom-block'; el.setAttribute('data-lux-block', b.id); }
+        if (el.dataset.luxSig !== html) { el.innerHTML = html; el.dataset.luxSig = html; }
+        el.classList.toggle('lux-off', b.visible === false);
+      } else {
+        el = home.querySelector('[data-lux-block="' + b.id + '"]');
+        if (!el) return;
+        var shown = applyBlockContent(b.id, el, b.content);
+        if (b.id === 'pourquoi') el.hidden = false;
+        el.classList.toggle('lux-off', b.visible === false || shown === false);
+      }
+      ordered.push(el);
+    });
+    var current = Array.prototype.filter.call(home.children, function (c) { return c.hasAttribute('data-lux-block'); });
+    var same = ordered.length === current.length && ordered.every(function (el, i) { return current[i] === el; });
+    if (!same) {
+      ordered.forEach(function (el) { home.appendChild(el); });
+      home.querySelectorAll('video').forEach(function (v) { try { var p = v.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} });
+    }
+    markSeams(home);
+  }
+  function applyTypography(t) {
+    var style = document.getElementById('lux221-fonts-vars') || document.head.appendChild(Object.assign(document.createElement('style'), { id: 'lux221-fonts-vars' }));
+    if (!t || !t.vars) { style.textContent = ''; return; }
+    var css = ':root{' + Object.keys(t.vars).filter(function (k) { return /^--lux-font-[a-z-]+$/.test(k); }).map(function (k) { return k + ':' + String(t.vars[k]).replace(/[;{}<>]/g, ''); }).join(';') + '}';
+    if (t.vars['--lux-font-global']) css += ':root{--font-display:var(--lux-font-global);--font-sans:var(--lux-font-global);}';
+    style.textContent = css;
+    var link = document.getElementById('lux221-fonts-css');
+    if (t.css && /^https:\/\/fonts\.googleapis\.com\/css2\?/.test(t.css)) {
+      if (!link) { link = document.createElement('link'); link.id = 'lux221-fonts-css'; link.rel = 'stylesheet'; document.head.appendChild(link); }
+      if (link.getAttribute('href') !== t.css) link.setAttribute('href', t.css); // en cas d'échec : polices de secours déclarées dans chaque pile
+    } else if (link) link.remove();
+  }
+  var ORIGINAL_TITLE = document.title;
+  function applyIdentity(id) {
+    if (!id) return;
+    var name = id.site_name;
+    var title = id.tab_title || (name ? ORIGINAL_TITLE.replace(/221 LUXURY/g, name) : '');
+    if (title && document.title !== title) document.title = title;
+    if (name) {
+      var og = document.querySelector('meta[property="og:site_name"]'); if (og) og.setAttribute('content', name);
+      document.querySelectorAll('.brand[aria-label]').forEach(function (a) { var v = name + ' — Accueil'; if (a.getAttribute('aria-label') !== v) a.setAttribute('aria-label', v); });
+    }
+    document.querySelectorAll('.brand-logo-img').forEach(function (img) {
+      var want = safeUrl(img.closest('.footer-brand') ? (id.logo_footer_url || id.logo_url) : id.logo_url);
+      if (want && img.getAttribute('src') !== want) img.setAttribute('src', want);
+      if (name && img.alt !== name) img.alt = name;
+    });
+    var fav = safeUrl(id.favicon_url);
+    if (fav) document.querySelectorAll('link[rel~="icon"]').forEach(function (l) { if (l.getAttribute('href') !== fav) l.setAttribute('href', fav); });
+    var hero = document.querySelector('[data-lux-block="hero"]');
+    if (hero) {
+      var h1 = hero.querySelector('.display-1');
+      if (h1 && (id.slogan || id.slogan_accent)) {
+        var sig = (id.slogan || '') + '|' + (id.slogan_accent || '');
+        if (h1.dataset.luxSig !== sig) {
+          var main = id.slogan || (h1.firstChild && h1.firstChild.nodeType === 3 ? h1.firstChild.nodeValue : '');
+          h1.innerHTML = esc(main) + (id.slogan_accent ? '<br><span class="italic-serif">' + esc(id.slogan_accent) + '</span>' : '');
+          h1.dataset.luxSig = sig;
+        }
+      }
+      setText(hero.querySelector('p.lede'), id.presentation);
+    }
+    setText(document.querySelector('.footer-brand p'), id.footer_description);
+    var copy = document.querySelector('.footer-bottom > span');
+    if (copy && id.copyright_name && copy.firstChild && copy.firstChild.nodeType === 3) {
+      var text = '© ' + new Date().getFullYear() + ' ' + id.copyright_name + '. Tous droits réservés. Développé par ';
+      if (copy.dataset.luxText !== text) { copy.replaceChild(document.createTextNode(text), copy.firstChild); copy.dataset.luxText = text; }
+    }
+    var track = document.querySelector('.announce-track');
+    if (track && id.announcements && id.announcements.length) {
+      var asig = JSON.stringify(id.announcements);
+      if (track.dataset.luxSig !== asig) {
+        track.innerHTML = id.announcements.concat(id.announcements).map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('');
+        track.dataset.luxSig = asig;
+      }
+    }
+  }
+  function previewBar(allowed) {
+    if (!PREVIEW || document.getElementById('luxPreviewBar')) return;
+    var bar = document.createElement('div');
+    bar.id = 'luxPreviewBar'; bar.className = 'lux-preview-bar';
+    var exit = location.pathname + location.hash;
+    bar.innerHTML = allowed
+      ? '<b>Aperçu</b><span>Modifications non publiées : seul vous les voyez.</span><a href="' + esc(exit) + '" style="text-decoration:underline">Quitter l’aperçu</a>'
+      : '<b>Aperçu indisponible</b><span>Ouvrez l’aperçu depuis le gestionnaire, dans ce navigateur.</span>';
+    document.body.appendChild(bar);
+  }
+  // Pièces populaires : produits portant une étiquette « Populaire » ou « Best-seller » (au moins 4), sinon tout le catalogue.
+  if (typeof window.renderProductGrid === 'function' && !window.renderProductGrid.__lux221) {
+    var originalGrid = window.renderProductGrid;
+    window.renderProductGrid = function (containerId, products) {
+      if (containerId === 'homeGrid' && Array.isArray(products)) {
+        var pop = products.filter(function (p) { return /popul|best/i.test(String(p && p.badge || '')); });
+        if (pop.length >= 4) products = pop;
+      }
+      return originalGrid.apply(this, [containerId, products].concat(Array.prototype.slice.call(arguments, 2)));
+    };
+    window.renderProductGrid.__lux221 = true;
+  }
+  function applySite() {
+    if (!config || !config.site) return;
+    try { applyLayout(config.site.layout); } catch (e) { try { console.warn('[221 LUXURY] mise en page', e); } catch (x) {} }
+    try { applyIdentity(config.site.identity); } catch (e) {}
+  }
+
   // ------------------------------------------------------------------ démarrage
   function boot() {
     addConsent();
-    fetch(API + 'config', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
+    fetch(API + 'config' + (PREVIEW ? '?preview=1' : ''), { credentials: 'same-origin', cache: PREVIEW ? 'no-store' : 'default' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (r) {
       if (!r || !r.ok) return;
       config = r.data;
-      document.documentElement.dataset.lux221V2 = config.pending ? 'pending' : 'ready';
       applyTheme(config.theme);
+      applyTypography(config.site && config.site.typography);
       applyDelivery();
       applySeo(config.seo);
+      applySite();
       mountSections();
       decorateCards();
+      previewBar(config.site && config.site.preview);
+      document.documentElement.dataset.lux221V2 = config.pending ? 'pending' : 'ready';
       var pending = false;
       new MutationObserver(function () {
         if (pending) return;
         pending = true;
-        requestAnimationFrame(function () { pending = false; decorateCards(); addConsent(); applyDelivery(); });
+        requestAnimationFrame(function () { pending = false; decorateCards(); addConsent(); applyDelivery(); applySite(); });
       }).observe(document.body, { childList: true, subtree: true });
     }).catch(function () {});
   }
