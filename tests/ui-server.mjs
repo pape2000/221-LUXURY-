@@ -38,7 +38,7 @@ fake.db.mgr_order_events = fake.db.mgr_orders.map(o => ({ id: crypto.randomUUID(
 
 const { default: admin } = await import('../api/admin.js');
 const { default: shop } = await import('../api/shop.js');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.png': 'image/png', '.jpg': 'image/jpeg' };
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, 'http://x');

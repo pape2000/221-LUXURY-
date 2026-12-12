@@ -1061,17 +1061,16 @@
     const fg = st.title_color || (dark && !st.background ? '#ffffff' : '#0b0b0b');
     const fonts = doc.fonts || [];
     const ff = id => { const f = fonts.find(x => x.id === id); return f ? `'${f.family}', ${FONT_STACK_CAT[f.cat]}` : ''; };
-    const title = c.heading || d.heading || ({ hero: 'L’exigence comme signature', collections: 'Nos collections', nouveautes: 'Nouveautés', populaires: 'Pièces convoitées', promo: 'Offre en cours', selection: 'Meilleures ventes', maison: 'N°1 Fashion Jewelry', communaute: 'Suivez-nous', newsletter: 'Accédez aux ventes privées', strip: 'N°1 Fashion Jewelry in Senegal ✦ Livraison rapide' }[b.id] || cat?.name || '');
+    const title = (b.id === 'vitrine' && doc.managed?.selection?.heading) || c.heading || d.heading || ({ hero: 'L’exigence comme signature', collections: 'Nos collections', nouveautes: 'Nouveautés', populaires: 'Pièces convoitées', promo: 'Offre en cours', selection: 'Meilleures ventes', vitrine: 'Portés par vous', maison: 'N°1 Fashion Jewelry', communaute: 'Suivez-nous', newsletter: 'Accédez aux ventes privées', strip: 'N°1 Fashion Jewelry in Senegal ✦ Livraison rapide' }[b.id] || cat?.name || '');
     const img = u => u ? `<i style="background-image:url('${esc(u)}')"></i>` : '<i></i>';
     let motif = '';
     const art = (c.artists || []).find(a => a.photo);
     const managed = doc.managed || {};
     if (b.id === 'hero' || b.id === 'maison') motif = `<div class="th-video">${icon('eye')}</div>`;
     else if (['nouveautes', 'populaires', 'selection', 'collections'].includes(b.id)) motif = `<div class="th-row">${'<i></i>'.repeat(4)}</div>`;
-    else if (b.id === 'communaute') motif = `<div class="th-row round">${'<i></i>'.repeat(5)}</div>`;
+    else if (b.id === 'communaute') motif = `<div class="th-row sq">${[0, 1, 2, 3].map(k => img(managed.community?.photos?.[k])).join('')}</div>`;
     else if (b.id === 'pourquoi') motif = `<div class="th-split">${img(art?.photo)}<span></span></div>`;
     else if (b.id === 'vitrine') motif = `<div class="th-row tall">${[0, 1, 2].map(k => img(managed.selection?.photos?.[k])).join('')}</div>`;
-    else if (b.id === 'reseau') motif = `<div class="th-mosaic">${[0, 1, 2].map(k => img(managed.community?.photos?.[k])).join('')}</div>`;
     else if (b.id === 'livraison') motif = `<div class="th-icons">${(c.items || d.items || []).slice(0, 4).map(x => `<span><svg viewBox="0 0 24 24">${doc.icons?.[x.icon]?.[1] || ''}</svg><b>${esc(x.title || '')}</b></span>`).join('')}</div>`;
     else if (b.id === 'newsletter') motif = '<div class="th-input"></div>';
     else if (b.id === 'promo') motif = '<div class="th-frame"></div>';
@@ -1093,7 +1092,7 @@
     const emptyReason = b => {
       if (b.id === 'pourquoi' && !((b.content?.artists || []).some(a => a.active && a.validated && a.photo))) return 'Aucun artiste actif : invisible sur le site';
       if (b.id === 'vitrine' && !doc.managed?.selection?.published) return doc.managed?.selection?.draft ? 'Publications à publier (Produits › Sections)' : 'Aucune publication active : invisible sur le site';
-      if (b.id === 'reseau' && !doc.managed?.community?.published) return doc.managed?.community?.draft ? 'Photos à publier (Produits › Sections)' : 'Aucune photo active : invisible sur le site';
+      if (b.id === 'communaute' && !doc.managed?.community?.published) return doc.managed?.community?.draft ? 'Photos à publier (Produits › Sections)' : 'Aucune photo active : invisible sur le site';
       return '';
     };
     const card = (b, pos) => {
@@ -1230,10 +1229,11 @@
     };
     const editBlock = async (b) => {
       const c = cat[b.id];
+      if (c.manage && !c.fields.length) { location.hash = c.manage; return; }
       if (c.manage) {
-        const d0 = drawer('Modifier — ' + c.name, `<div class="notice-small">${esc(c.note)}</div><form id="bf">${field('Sur-titre', `<input type="text" name="eyebrow" maxlength="80" value="${esc(b.content?.eyebrow || '')}">`)}${field('Titre', `<input type="text" name="heading" maxlength="140" value="${esc(b.content?.heading || '')}">`)}${field('Texte d’introduction (facultatif)', `<textarea name="text" maxlength="1200">${esc(b.content?.text || '')}</textarea>`)}</form>`,
-          `<a class="btn" href="${esc(c.manage)}">${icon('edit')} Gérer le contenu</a><button class="btn btn-primary" id="bsave">Enregistrer dans le brouillon</button>`);
-        $('#bsave', d0).onclick = e => busy(e.currentTarget, async () => { const o = formData($('#bf', d0)); b.content = { eyebrow: o.eyebrow.trim(), heading: o.heading.trim(), text: o.text.trim() }; try { doc = await siteDoc.save('layout', { blocks }); toast('Enregistré dans le brouillon.'); closeDrawer(); load(); } catch (er) { fail(er); } });
+        const d0 = drawer('Modifier — ' + c.name, `<div class="notice-small">${esc(c.note)}</div><form id="bf">${field('Sur-titre', `<input type="text" name="eyebrow" maxlength="80" value="${esc(b.content?.eyebrow || '')}">`)}${field('Titre', `<input type="text" name="heading" maxlength="140" value="${esc(b.content?.heading || '')}" placeholder="Texte d’origine conservé si vide">`)}${c.fields.includes('text') ? field('Texte d’introduction (facultatif)', `<textarea name="text" maxlength="1200">${esc(b.content?.text || '')}</textarea>`) : ''}</form>`,
+          `<a class="btn" href="${esc(c.manage)}">${icon('edit')} Gérer les photos</a><button class="btn btn-primary" id="bsave">Enregistrer dans le brouillon</button>`);
+        $('#bsave', d0).onclick = e => busy(e.currentTarget, async () => { const o = formData($('#bf', d0)); b.content = { eyebrow: o.eyebrow.trim(), heading: o.heading.trim(), ...(c.fields.includes('text') ? { text: (o.text || '').trim() } : {}) }; try { doc = await siteDoc.save('layout', { blocks }); toast('Enregistré dans le brouillon.'); closeDrawer(); load(); } catch (er) { fail(er); } });
         return;
       }
       const ct = structuredClone(b.content || {});
@@ -1319,30 +1319,60 @@
   }
   async function managedPage(el, kind) {
     const isSel = kind === 'selection';
-    let doc, items, products = [];
-    const blockId = isSel ? 'vitrine' : 'reseau';
+    let doc, items, products = [], meta = {};
+    const blockId = isSel ? 'vitrine' : 'communaute';
     const load = async () => {
       [doc, products] = await Promise.all([siteDoc.get(kind), isSel ? api('products') : Promise.resolve([])]);
       items = structuredClone(doc.draft.items || []);
+      meta = isSel ? { eyebrow: doc.draft.eyebrow ?? 'Sélection', heading: doc.draft.heading ?? 'Portés par vous', text: doc.draft.text ?? '', per_view: { desktop: 3, tablet: 2, mobile: 1, ...(doc.draft.per_view || {}) } } : {};
       draw();
     };
+    // Ce que le site affichera : publications actives (avec la fiche produit actuelle) ou photos actives.
+    const siteMsg = (list) => {
+      const act = list.filter(x => x.active && x.photo);
+      return isSel ? { selection: { ...meta, items: act.map(x => ({ ...x, product: productForSite(byId(x.product_id)) })) } } : { community: { items: act } };
+    };
+    const previewAll = () => {
+      const d = drawer(isSel ? 'Aperçu du carrousel Sélection' : 'Aperçu de la galerie Suivez-nous', '<div id="pvAll"></div><p class="muted small">Rendu réel du site avec le brouillon actuel (rien n’est publié). Testez les flèches, le glisser et la vue téléphone.</p>', '<button class="btn btn-primary" data-x>Fermer</button>');
+      d.classList.add('drawer-wide'); d.querySelector('[data-x]').onclick = closeDrawer;
+      livePreview($('#pvAll', d), blockId, { height: 640 }).send(siteMsg(items));
+    };
     const byId = id => products.find(p => p.id === id);
-    const save = async msg => { try { doc = await siteDoc.save(kind, { items }); items = structuredClone(doc.draft.items); draw(); toast(msg); } catch (e) { fail(e); await load(); } };
+    const save = async msg => { try { doc = await siteDoc.save(kind, { ...meta, items }); items = structuredClone(doc.draft.items); draw(); toast(msg); } catch (e) { fail(e); await load(); } };
     const draw = () => {
       el.innerHTML = `${productsTabs(kind)}<div id="dbar"></div>
-        <div class="card" style="margin-bottom:16px"><p style="margin:0">${isSel ? 'Grandes photos d’une personne portant un bijou, avec un commentaire, une note réelle facultative et un produit du catalogue. Le nom, la photo et le prix du produit sont lus dans le catalogue à chaque affichage.' : 'Photos de personnes, d’artistes ou de membres de la communauté portant les bijoux 221 LUXURY. Un clic sur une photo ouvre son compte Instagram (nouvel onglet).'}</p><p class="muted small" style="margin:8px 0 0">Section affichée sur l’accueil ${isSel ? 'après la vidéo « Notre maison », avant les artistes' : 'après « Pourquoi nous choisir ? »'} — uniquement s’il existe au moins ${isSel ? 'une publication active' : 'une photo active'}. Titre et apparence : Sections › Page d’accueil.</p></div>
+        ${isSel ? `<div class="card" style="margin-bottom:16px"><div class="section-title" style="margin-top:0">Section Sélection sur l’accueil</div>
+          <p class="muted small" style="margin:0 0 12px">Carrousel affiché après la vidéo « Notre maison », avant la galerie « Suivez-nous ». Il n’apparaît que s’il existe au moins une publication active. Le nom, la photo et le prix des produits associés sont lus dans le catalogue à chaque affichage.</p>
+          <form id="selMeta"><div class="row">${field('Sur-titre', `<input type="text" name="eyebrow" maxlength="80" value="${esc(meta.eyebrow)}">`)}${field('Titre de la section', `<input type="text" name="heading" maxlength="140" value="${esc(meta.heading)}">`)}</div>
+          ${field('Petit texte descriptif (facultatif)', `<textarea name="text" maxlength="600" rows="2">${esc(meta.text)}</textarea>`)}
+          <div class="row3">${field('Visibles sur ordinateur', `<select name="desktop">${[1, 2, 3, 4].map(n => `<option ${meta.per_view.desktop === n ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}${field('Visibles sur tablette', `<select name="tablet">${[1, 2, 3].map(n => `<option ${meta.per_view.tablet === n ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}${field('Visibles sur téléphone', `<select name="mobile">${[1, 2].map(n => `<option ${meta.per_view.mobile === n ? 'selected' : ''}>${n}</option>`).join('')}</select>`)}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button type="button" class="btn" id="mgPvAll">${icon('eye')} Aperçu du carrousel</button><button type="submit" class="btn btn-primary" id="selMetaSave">Enregistrer les réglages</button></div></form></div>`
+        : `<div class="card" style="margin-bottom:16px"><div class="section-title" style="margin-top:0">Galerie « Suivez-nous @221__luxury »</div><p style="margin:0">Ce sont les photos de la galerie déjà présente sur l’accueil. Chaque nouvelle photo s’ajoute à la suite des autres dans cette même galerie ; un clic sur une photo ouvre le compte Instagram (nouvel onglet). Le bouton « Voir plus sur Instagram » est conservé.</p><p class="muted small" style="margin:8px 0 0">Supprimer ou désactiver une photo la retire du site après publication (le fichier d’origine n’est jamais effacé). Titre : Sections › Page d’accueil.</p><div style="display:flex;justify-content:flex-end;margin-top:12px"><button type="button" class="btn" id="mgPvAll">${icon('eye')} Aperçu de la galerie</button></div></div>`}
         <div class="mg-head"><strong>${items.length} ${isSel ? 'publication(s)' : 'photo(s)'}</strong><span class="muted small">${items.filter(x => x.active && x.photo).length} active(s)</span><span style="flex:1"></span><button class="btn btn-primary" id="mgNew">${icon('plus')} ${isSel ? 'Nouvelle publication' : 'Ajouter une photo'}</button></div>
         <div class="${isSel ? 'mg-list' : 'mg-grid'}" id="mgList">${items.map((x, i) => isSel ? `<div class="mg-card ${x.active ? '' : 'off'}" data-i="${i}" draggable="true">
             <div class="mg-photo">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : '<span class="muted small">Sans photo</span>'}</div>
             <div class="mg-body"><div class="mg-line"><strong>${esc(x.name || 'Sans nom')}</strong>${x.date ? `<span class="muted small">${esc(x.date.split('-').reverse().join('/'))}</span>` : ''}</div>${x.rating || x.reviews ? `<div>${starsHtml(x.rating)}${x.reviews ? `<span class="muted small"> (${x.reviews} évaluation${x.reviews > 1 ? 's' : ''})</span>` : ''}</div>` : ''}<p>${esc((x.comment || '').slice(0, 140))}</p>${productChip(byId(x.product_id))}${x.product_id && !byId(x.product_id) ? '<p class="small" style="color:var(--warn)">Le produit associé n’existe plus ou est masqué : la fiche n’est pas affichée.</p>' : ''}
             <div class="mg-actions">${x.active && x.photo ? badge('ok', 'Active') : badge('kind', 'Désactivée')}<span style="flex:1"></span><button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button class="btn btn-sm" data-ed>${icon('edit')} Modifier</button><button class="btn btn-sm" data-tg>${icon(x.active ? 'eyeoff' : 'eye')} ${x.active ? 'Désactiver' : 'Activer'}</button><button class="icon-btn" data-rm aria-label="Supprimer">${icon('trash')}</button></div></div></div>`
-          : `<div class="mg-tile ${x.active ? '' : 'off'}" data-i="${i}" draggable="true"><div class="mg-photo">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : '<span class="muted small">Sans photo</span>'}</div><div class="mg-tile-body"><strong>${esc(x.name || 'Sans nom')}</strong>${x.instagram ? `<a class="small" href="${esc(x.instagram)}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>` : '<span class="small muted">Sans lien Instagram</span>'}<div class="mg-actions">${x.active && x.photo ? badge('ok', 'Active') : badge('kind', 'Désactivée')}<span style="flex:1"></span><button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button class="icon-btn" data-ed aria-label="Modifier">${icon('edit')}</button><button class="icon-btn" data-tg aria-label="${x.active ? 'Désactiver' : 'Activer'}">${icon(x.active ? 'eyeoff' : 'eye')}</button><button class="icon-btn" data-rm aria-label="Supprimer">${icon('trash')}</button></div></div></div>`).join('') || `<div class="card">${empty(isSel ? 'Aucune publication' : 'Aucune photo', isSel ? 'Ajoutez une première publication : tant qu’aucune n’est active, la section reste invisible sur le site.' : 'Ajoutez une première photo : tant qu’aucune n’est active, la section reste invisible sur le site.', 'products')}</div>`}</div>`;
+          : `<div class="mg-tile ${x.active ? '' : 'off'}" data-i="${i}" draggable="true"><div class="mg-photo">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : '<span class="muted small">Sans photo</span>'}</div><div class="mg-tile-body"><strong>${esc(x.name || 'Sans nom')}</strong>${x.instagram ? `<a class="small" href="${esc(x.instagram)}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>` : '<span class="small muted">Sans lien Instagram</span>'}<div class="mg-actions">${x.active && x.photo ? badge('ok', 'Active') : badge('kind', 'Désactivée')}<span style="flex:1"></span><button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button class="icon-btn" data-view aria-label="Voir en grand" title="Voir en grand">${icon('eye')}</button><label class="icon-btn" title="Remplacer la photo" aria-label="Remplacer la photo">${icon('upload')}<input type="file" data-rep accept="image/png,image/jpeg,image/webp,image/avif" hidden></label><button class="icon-btn" data-ed aria-label="Modifier" title="Modifier (nom, lien Instagram…)">${icon('edit')}</button><button class="icon-btn" data-tg aria-label="${x.active ? 'Désactiver' : 'Activer'}" title="${x.active ? 'Désactiver' : 'Activer'}">${icon(x.active ? 'eyeoff' : 'eye')}</button><button class="icon-btn" data-rm aria-label="Supprimer">${icon('trash')}</button></div></div></div>`).join('') || `<div class="card">${empty(isSel ? 'Aucune publication' : 'Aucune photo', isSel ? 'Ajoutez une première publication : tant qu’aucune n’est active, la section reste invisible sur le site.' : 'Ajoutez une première photo : tant qu’aucune n’est active, la section reste invisible sur le site.', 'products')}</div>`}</div>`;
       draftBar($('#dbar', el), doc, kind, load, '#/');
       const pv = $('[data-db=preview]', el); if (pv) pv.setAttribute('href', sitePreviewUrl('#/', blockId));
       $('#mgNew', el).onclick = () => edit(null);
+      $('#mgPvAll', el).onclick = previewAll;
+      $('#selMeta', el)?.addEventListener('submit', e => { e.preventDefault(); const o = formData(e.target); meta = { eyebrow: o.eyebrow.trim(), heading: o.heading.trim(), text: o.text.trim(), per_view: { desktop: Number(o.desktop), tablet: Number(o.tablet), mobile: Number(o.mobile) } }; busy($('#selMetaSave', el), () => save('Réglages de la section enregistrés (brouillon).')); });
+      $('#selMeta', el)?.addEventListener('input', () => { const o = formData($('#selMeta', el)); meta = { eyebrow: o.eyebrow.trim(), heading: o.heading.trim(), text: o.text.trim(), per_view: { desktop: Number(o.desktop), tablet: Number(o.tablet), mobile: Number(o.mobile) } }; });
       $$('[data-i]', el).forEach(r => {
         const i = Number(r.dataset.i), x = items[i];
         r.querySelector('[data-ed]').onclick = () => edit(i);
+        r.querySelector('[data-view]')?.addEventListener('click', () => {
+          const ov = document.createElement('div'); ov.className = 'overlay'; ov.style.zIndex = 96;
+          const m = document.createElement('div'); m.className = 'lightbox'; m.innerHTML = `<img src="${esc(x.photo)}" alt=""><div class="lb-cap"><strong>${esc(x.name || '')}</strong>${x.instagram ? `<a href="${esc(x.instagram)}" target="_blank" rel="noopener noreferrer">Ouvrir Instagram ↗</a>` : ''}<button class="btn btn-sm" data-close>Fermer</button></div>`;
+          const close = () => { ov.remove(); m.remove(); }; ov.onclick = close; m.querySelector('[data-close]').onclick = close;
+          document.body.append(ov, m);
+        });
+        r.querySelector('[data-rep]')?.addEventListener('change', async e => {
+          const f = e.target.files[0]; if (!f) return;
+          try { x.photo = await uploadSiteImage(f, kind); save('Photo remplacée (brouillon). Publiez pour l’appliquer au site.'); } catch (er) { fail(er); }
+        });
         r.querySelector('[data-tg]').onclick = () => { if (!x.active && !x.photo) return toast('Ajoutez une photo avant d’activer.', true); x.active = !x.active; save(x.active ? 'Activée (brouillon).' : 'Désactivée (brouillon) : ses informations sont conservées.'); };
         r.querySelector('[data-rm]').onclick = async () => { if (!await confirmBox(`Supprimer « ${x.name || (isSel ? 'cette publication' : 'cette photo')} » ?`, 'Suppression définitive du brouillon (la version publiée reste en ligne jusqu’à la prochaine publication). Pour la retirer temporairement, désactivez-la plutôt.', { ok: 'Supprimer' })) return; items.splice(i, 1); save('Supprimée du brouillon.'); };
         r.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const j = i + Number(b.dataset.mv); [items[i], items[j]] = [items[j], items[i]]; save('Ordre enregistré (brouillon).'); });
@@ -1391,13 +1421,14 @@
         return x;
       };
       let lp = null, pvT;
-      const sendPv = () => { if (!lp) return; const it = { ...collect(), active: true }; const msg = isSel ? { selection: { items: it.photo ? [{ ...it, product: productForSite(byId(it.product_id)) }] : [] } } : { community: { items: it.photo ? [it] : [] } }; lp.send(msg); };
+      // aperçu : toute la section, avec cette publication/photo telle qu'elle est en cours de saisie
+      const sendPv = () => { if (!lp) return; const it = { ...collect(), active: true }; const list = items.map((y, j) => j === idx ? it : y); if (isNew) list.push(it); lp.send(siteMsg(list)); };
       $('#mgPvB', d).onclick = () => { if (!lp) { d.classList.add('drawer-wide'); lp = livePreview($('#mgPv', d), blockId, { height: 560 }); $('#mgf', d).addEventListener('input', () => { clearTimeout(pvT); pvT = setTimeout(sendPv, 250); }); } sendPv(); $('#mgPv', d).scrollIntoView({ behavior: 'smooth' }); };
       $('#mgSave', d).onclick = e => busy(e.currentTarget, async () => {
         collect();
         if (x.active && !x.photo) return toast('Ajoutez une photo, ou décochez « active ».', true);
         if (isNew) items.push(x); else items[idx] = x;
-        try { doc = await siteDoc.save(kind, { items }); items = structuredClone(doc.draft.items); toast('Enregistré dans le brouillon (non publié).'); closeDrawer(); draw(); }
+        try { doc = await siteDoc.save(kind, { ...meta, items }); items = structuredClone(doc.draft.items); toast('Enregistré dans le brouillon (non publié).'); closeDrawer(); draw(); }
         catch (er) { if (isNew) items.pop(); else items[idx] = structuredClone(doc.draft.items[idx]); fail(er); }
       });
     };

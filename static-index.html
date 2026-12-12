@@ -1192,7 +1192,10 @@ font-family:Impact,Haettenschweiler,"Arial Narrow Bold",sans-serif!important;fon
           <h2 class="display-2" data-lux-field="heading">Portés par vous</h2>
           <p class="lede" data-lux-field="text" style="margin-inline:auto;text-align:center;" hidden></p>
         </div>
-        <div class="lux-sel-list" id="luxSelList"></div>
+        <div class="lux-car lux-sel-car" id="luxSelCar" role="region" aria-roledescription="carrousel" aria-label="Sélection">
+          <div class="lc-viewport" tabindex="0"><div class="lc-track lux-sel-list" id="luxSelList"></div></div>
+          <div class="lc-nav"><button type="button" class="lc-btn lc-prev" aria-label="Publication précédente"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><div class="lc-dots" role="tablist"></div><button type="button" class="lc-btn lc-next" aria-label="Publication suivante"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
+        </div>
       </div>
     </section>
 
@@ -1236,18 +1239,6 @@ font-family:Impact,Haettenschweiler,"Arial Narrow Bold",sans-serif!important;fon
           <p class="lede" data-lux-field="text" style="margin-inline:auto;text-align:center;">Des artistes qui partagent notre exigence du détail.</p>
         </div>
         <div class="lux-why-list" id="luxWhyList"></div>
-      </div>
-    </section>
-
-    <!-- NOTRE COMMUNAUTÉ — photos (Produits › Sections › Communauté) ; masquée sans photo active -->
-    <section class="section tone-dark lux-com" id="home-reseau" data-lux-block="reseau" hidden>
-      <div class="container">
-        <div class="section-head reveal">
-          <span class="eyebrow" data-lux-field="eyebrow">Suivez-nous</span>
-          <h2 class="display-2" data-lux-field="heading">Notre communauté</h2>
-          <p class="lede" data-lux-field="text" style="margin-inline:auto;text-align:center;" hidden></p>
-        </div>
-        <div class="lux-com-grid" id="luxComList"></div>
       </div>
     </section>
 

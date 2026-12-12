@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { HttpError, send, sendError, readJson, clientIp, routeOf, requireSameOrigin, parseCookies } from './_lib/http.js';
 import * as db from './_lib/db.js';
 import * as auth from './_lib/auth.js';
-import { resolveTypography, defaultLayout, ICONS, layoutFonts, googleCssUrl, fontStack } from './_lib/site.js';
+import { resolveTypography, defaultLayout, ICONS, layoutFonts, googleCssUrl, fontStack, EMPTY, SELECTION_DEFAULTS } from './_lib/site.js';
 import { priceLines, evaluatePromo, computeCommission, orderTotals, round } from './_lib/pricing.js';
 import { resolveModes, activeModeMap } from './_lib/delivery.js';
 
@@ -98,8 +98,9 @@ async function siteDocs(storeId, preview) {
   // Icônes réellement utilisées.
   const icons = {};
   for (const b of layout.blocks || []) for (const it of b.content?.items || []) if (it?.icon && ICONS[it.icon]) icons[it.icon] = ICONS[it.icon][1];
-  const selection = await resolveSelection(storeId, pick('selection'));
-  const community = { items: (pick('community')?.items || []).filter(x => x.active && x.photo) };
+  // Sans document enregistré : réglages par défaut de Sélection et galerie existante « Suivez-nous » telle qu'elle est.
+  const selection = await resolveSelection(storeId, pick('selection') || EMPTY.selection());
+  const community = { items: (pick('community') || EMPTY.community()).items.filter(x => x.active && x.photo) };
   return { layout, typography: resolveTypography(pick('typography')), identity: pick('identity'), selection, community, fonts, icons, preview: !!preview };
 }
 // Produits associés aux publications : nom, prix, image et informations ACTUELS du catalogue.
@@ -117,7 +118,12 @@ async function resolveSelection(storeId, doc) {
       }));
     } catch (e) { if (e.code !== 'MIGRATION_PENDING') throw e; }
   }
-  return { items: items.map(x => ({ ...x, product: x.product_id ? byId.get(x.product_id) || null : null })) };
+  const d = SELECTION_DEFAULTS;
+  return {
+    eyebrow: doc?.eyebrow ?? d.eyebrow, heading: doc?.heading ?? d.heading, text: doc?.text ?? d.text,
+    per_view: { ...d.per_view, ...(doc?.per_view || {}) },
+    items: items.map(x => ({ ...x, product: x.product_id ? byId.get(x.product_id) || null : null }))
+  };
 }
 
 async function config(preview = false) {

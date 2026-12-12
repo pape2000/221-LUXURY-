@@ -29,7 +29,9 @@ try {
   // ---------- état d'origine : aucune publication => aucune section, aucun vide
   await pub.goto(`${BASE}/#/`); await waitSite(pub);
   let o = await order(pub);
-  check('origine : Sélection et Communauté absentes (aucun titre, aucun vide)', !o.includes('vitrine') && !o.includes('reseau') && await pub.evaluate(() => document.querySelector('#home-vitrine').classList.contains('lux-off') && document.querySelector('#home-vitrine').offsetHeight === 0), o.join(' '));
+  check('origine : Sélection absente (aucun titre, aucun vide), ancienne galerie en double supprimée', !o.includes('vitrine') && !o.includes('reseau') && await pub.evaluate(() => document.querySelector('#home-vitrine').classList.contains('lux-off') && document.querySelector('#home-vitrine').offsetHeight === 0 && !document.querySelector('#home-reseau')), o.join(' '));
+  const g0 = await pub.evaluate(async () => { const t = [...document.querySelectorAll('#communityTrack .community-tile')]; await Promise.race([Promise.all(t.map(a => { const i = a.querySelector('img'); i.loading = 'eager'; return i.decode().catch(() => {}); })), new Promise(r => setTimeout(r, 8000))]); return { n: t.length, first: t[0]?.getAttribute('href') || '', loaded: t.filter(a => a.querySelector('img').naturalWidth === 600).length, src: t[0]?.querySelector('img').getAttribute('src'), title: document.querySelector('#home-communaute h2').textContent.replace(/\s+/g, ' ').trim(), more: document.querySelector('#home-communaute a[href="https://www.instagram.com/221__luxury"]')?.textContent.trim() }; });
+  check('galerie « Suivez-nous @221__luxury » : les 9 vraies photos d’origine, liens d’origine, bouton « Voir plus » conservé', g0.n === 9 && g0.loaded === 9 && g0.first.startsWith('https://www.instagram.com/ngaakablinde_official') && /Suivez-nous @221__luxury/i.test(g0.title) && /Voir plus sur Instagram/i.test(g0.more || ''), JSON.stringify(g0));
   check('origine : bandeau d’icônes en dernière section, juste avant le pied de page', o.at(-1) === 'livraison' && await pub.evaluate(() => document.querySelector('#view-home').lastElementChild.id === 'home-livraison'));
   check('bandeau : 4 icônes alignées sur une ligne (ordinateur)', await pub.evaluate(() => { const t = [...document.querySelectorAll('#luxAssureList .lux-assure-item')].map(e => Math.round(e.getBoundingClientRect().top)); return t.length === 4 && new Set(t).size === 1; }));
 
@@ -77,18 +79,71 @@ try {
   await pub.reload(); await waitSite(pub);
   const sel2 = await pub.textContent('#home-vitrine .lux-sel-product');
   check('produit toujours à jour : nouveau nom et nouveau prix sans toucher à la publication', sel2.includes('Collier Test Renommé') && /27\s?500/.test(sel2), sel2);
+  // ---------- carrousel : 4 publications, titre / texte / nombre visible réglés dans Produits › Sections › Sélection
+  const sd = await apiCall(page, 'site/selection');
+  const extra = [1, 2, 3].map(k => ({ ...sd.draft.items[0], id: 'extra-' + k, name: '@extra.' + k, comment: 'Publication ' + (k + 1) + ' (TEST).' }));
+  await apiCall(page, 'site/selection', 'PUT', { value: { ...sd.draft, items: [...sd.draft.items, ...extra] } });
+  await page.reload(); await page.waitForSelector('#selMeta');
+  await page.fill('#selMeta [name=heading]', 'Ils portent 221 (TEST)');
+  await page.fill('#selMeta [name=text]', 'Texte de section modifié (TEST).');
+  await page.selectOption('#selMeta [name=desktop]', '2');
+  await page.click('#selMetaSave'); await page.waitForSelector('text=Réglages de la section enregistrés');
+  await page.click('#mgPvAll'); const pa = page.frameLocator('#pvAll iframe');
+  await pa.locator('#home-vitrine .lux-sel-card >> nth=3').waitFor({ state: 'attached', timeout: 60000 });
+  check('aperçu du carrousel complet (brouillon) avec titre modifié', (await pa.locator('#home-vitrine h2').textContent()).includes('Ils portent 221') && await pa.locator('#home-vitrine .lux-sel-card').count() === 4);
+  await page.click('#drawer [data-x]');
+  await publish(page); await pub.reload(); await waitSite(pub);
+  await pub.locator('#home-vitrine').scrollIntoViewIfNeeded(); await pub.waitForTimeout(400);
+  const c0 = await pub.evaluate(() => { const v = document.querySelector('#home-vitrine .lc-viewport'), cards = [...v.querySelectorAll('.lux-sel-card')]; return { h: document.querySelector('#home-vitrine h2').textContent, t: document.querySelector('#home-vitrine p.lede').textContent, n: cards.length, ratio: v.clientWidth / cards[0].getBoundingClientRect().width, dots: document.querySelectorAll('#home-vitrine .lc-dots button').length, overflow: document.documentElement.scrollWidth - innerWidth }; });
+  check('site : titre et petit texte de la section personnalisés', c0.h.includes('Ils portent 221') && c0.t.includes('Texte de section modifié'), JSON.stringify(c0));
+  check('carrousel : 2 publications visibles sur ordinateur (réglage), 3 indicateurs, aucun débordement de page', c0.ratio > 1.9 && c0.ratio < 2.2 && c0.dots === 3 && c0.overflow <= 1, JSON.stringify(c0));
+  const pos = () => pub.evaluate(() => ({ x: Math.round(document.querySelector('#home-vitrine .lc-viewport').scrollLeft), on: [...document.querySelectorAll('#home-vitrine .lc-dots button')].findIndex(b => b.classList.contains('on')) }));
+  await pub.click('#home-vitrine .lc-next'); await pub.waitForTimeout(900);
+  const p1 = await pos();
+  check('carrousel : flèche suivante → publication suivante, indicateur mis à jour', p1.x > 100 && p1.on === 1, JSON.stringify(p1));
+  await pub.click('#home-vitrine .lc-prev'); await pub.waitForTimeout(900);
+  check('carrousel : flèche précédente', (await pos()).x === 0);
+  await pub.click('#home-vitrine .lc-prev'); await pub.waitForTimeout(900);
+  check('carrousel : boucle (précédent depuis le début → dernière position)', (await pos()).on === 2);
+  await pub.click('#home-vitrine .lc-dots button >> nth=0'); await pub.waitForTimeout(900);
+  check('carrousel : clic sur un indicateur', (await pos()).on === 0);
+  // glisser à la souris
+  await pub.evaluate(() => document.querySelector('#home-vitrine .lc-viewport').scrollIntoView({ block: 'start', behavior: 'instant' })); await pub.waitForTimeout(300);
+  const vb = await pub.locator('#home-vitrine .lc-viewport').boundingBox();
+  await pub.mouse.move(vb.x + vb.width * .7, vb.y + 150); await pub.mouse.down();
+  for (let k = 1; k <= 10; k++) { await pub.mouse.move(vb.x + vb.width * .7 - k * 40, vb.y + 150); await pub.waitForTimeout(16); }
+  await pub.mouse.up(); await pub.waitForTimeout(900);
+  const pd = await pos(); const url0 = pub.url();
+  check('carrousel : glisser à la souris fait défiler, sans ouvrir de lien', pd.on === 1 && pub.url() === url0, JSON.stringify(pd));
+  await pub.focus('#home-vitrine .lc-viewport'); await pub.keyboard.press('ArrowRight'); await pub.waitForTimeout(900);
+  check('carrousel : flèches du clavier', (await pos()).on === 2);
+  check('carrousel : photos non déformées (cadrage 4:5)', await pub.locator('#home-vitrine .lux-sel-photo >> nth=0').evaluate(f => { const r = f.getBoundingClientRect(); return Math.abs(r.width / r.height - .8) < .02 && getComputedStyle(f.querySelector('img')).objectFit === 'cover'; }));
+  // tablette
+  await pub.setViewportSize({ width: 820, height: 1100 }); await pub.waitForTimeout(500);
+  check('carrousel tablette : 2 visibles, sans débordement', await pub.evaluate(() => { const v = document.querySelector('#home-vitrine .lc-viewport'); const r = v.clientWidth / v.querySelector('.lux-sel-card').getBoundingClientRect().width; return r > 1.9 && r < 2.2 && document.documentElement.scrollWidth - innerWidth <= 1; }));
+  await pub.setViewportSize({ width: 1440, height: 900 }); await pub.waitForTimeout(300);
   // modifier puis désactiver
-  await page.click('.mg-card [data-ed]'); await page.waitForSelector('#mgf');
+  await page.click('.mg-card >> nth=0 >> [data-ed]'); await page.waitForSelector('#mgf');
   await page.fill('#mgf [name=comment]', 'Commentaire modifié (TEST).'); await page.click('#mgSave'); await page.waitForSelector('text=Enregistré dans le brouillon');
   await publish(page); await pub.reload(); await waitSite(pub);
   check('modification d’une publication visible après publication', (await pub.textContent('#home-vitrine')).includes('Commentaire modifié'));
-  await page.click('.mg-card [data-tg]'); await page.waitForSelector('text=Désactivée (brouillon)');
+  // réordonner : la 4e monte d'un cran
+  await page.click('.mg-card >> nth=3 >> [data-mv="-1"]'); await page.waitForSelector('text=Ordre enregistré');
+  await page.click('.mg-card >> nth=1 >> [data-tg]'); await page.waitForSelector('text=Désactivée (brouillon)');
   await publish(page); await pub.reload(); await waitSite(pub);
-  check('publication désactivée : la section Sélection disparaît entièrement', !(await order(pub)).includes('vitrine') && await pub.evaluate(() => document.querySelector('#home-vitrine').offsetHeight === 0));
-  await page.click('.mg-card [data-tg]'); await page.waitForSelector('text=Activée (brouillon)'); await publish(page);
+  const names = await pub.$$eval('#home-vitrine .lux-sel-name', e => e.map(x => x.textContent.trim().toLowerCase()));
+  check('ordre modifié et publication désactivée retirée du carrousel', names.length === 3 && names.join(' ') === '@awa.test @extra.3 @extra.2', names.join(' '));
+  for (let k = 0; k < 4; k++) { const b = page.locator('.mg-card >> nth=' + k + ' >> [data-tg]'); if ((await b.textContent()).includes('Désactiver')) { await b.click(); await page.waitForSelector('text=Désactivée (brouillon)'); await page.waitForTimeout(200); } }
+  await publish(page); await pub.reload(); await waitSite(pub);
+  check('plus aucune publication active : la section Sélection disparaît entièrement', !(await order(pub)).includes('vitrine') && await pub.evaluate(() => document.querySelector('#home-vitrine').offsetHeight === 0));
+  for (let k = 0; k < 4; k++) { await page.click('.mg-card >> nth=' + k + ' >> [data-tg]'); await page.waitForSelector('text=Activée (brouillon)'); await page.waitForTimeout(200); }
+  await publish(page);
 
-  // ---------- Produits › Sections › Communauté
-  await page.click('.tabs button:has-text("Communauté")'); await page.waitForSelector('#mgNew');
+  // ---------- Produits › Sections › Communauté : la galerie existante
+  await page.click('.tabs button:has-text("Communauté")'); await page.waitForSelector('.mg-tile');
+  check('Communauté : les 9 photos déjà présentes sur le site sont là, en vignettes, dans le même ordre', await page.locator('.mg-tile').count() === 9 && (await page.textContent('.mg-tile >> nth=0')).includes('@ngaakablinde_official') && await page.locator('.mg-tile img').evaluateAll(async a => { await Promise.race([Promise.all(a.map(i => i.decode().catch(() => {}))), new Promise(r => setTimeout(r, 8000))]); return a.every(i => i.naturalWidth === 600); }));
+  await page.click('.mg-tile >> nth=0 >> [data-view]'); await page.waitForSelector('.lightbox img');
+  check('visualiser une photo en grand', await page.locator('.lightbox img').evaluate(i => i.getAttribute('src').endsWith('communaute-01.webp'))); await page.click('.lightbox [data-close]');
   await page.click('#mgNew'); await page.waitForSelector('#mgf');
   await page.locator('#mgImg input[type=file]').setInputFiles({ name: 'c.png', mimeType: 'image/png', buffer: PNG }); await page.waitForSelector('#mgImg img');
   await page.fill('#mgf [name=name]', '@fatou.test');
@@ -98,16 +153,31 @@ try {
   check('lien Instagram invalide refusé à l’enregistrement', await page.locator('#mgf').count() === 1);
   await page.fill('#mgf [name=instagram]', '@fatou.test');
   check('identifiant @ transformé en lien valide', (await page.textContent('#igTest')).includes('https://www.instagram.com/fatou.test/'));
-  await page.click('#mgSave'); await page.waitForSelector('.mg-tile');
+  await page.click('#mgSave'); await page.waitForSelector('.mg-tile >> nth=9');
+  // désactiver la 2e, supprimer la 9e, changer le lien de la 1re, remplacer la photo de la 3e
+  await page.click('.mg-tile >> nth=1 >> [data-tg]'); await page.waitForSelector('text=Désactivée (brouillon)');
+  await page.click('.mg-tile >> nth=8 >> [data-rm]'); await page.click('.modal [data-a=yes]'); await page.waitForSelector('text=Supprimée du brouillon');
+  await page.click('.mg-tile >> nth=0 >> [data-ed]'); await page.waitForSelector('#mgf'); await page.fill('#mgf [name=instagram]', '@nouveau.compte'); await page.click('#mgSave'); await page.waitForSelector('text=Enregistré dans le brouillon');
+  await page.locator('.mg-tile >> nth=2 >> [data-rep]').setInputFiles({ name: 'r.png', mimeType: 'image/png', buffer: PNG }); await page.waitForSelector('text=Photo remplacée');
+  check('brouillon : 9 photos (8 d’origine + la nouvelle à la suite), la 2e désactivée', await page.locator('.mg-tile').count() === 9 && (await page.textContent('.mg-tile >> nth=8')).includes('@fatou.test') && (await page.getAttribute('.mg-tile >> nth=1', 'class')).includes('off'));
+  await pub.reload(); await waitSite(pub);
+  check('avant publication : la galerie publique est inchangée', await pub.locator('#communityTrack .community-tile').count() === 9);
   await publish(page);
-  await pub.reload(); await waitSite(pub); o = await order(pub);
-  const com = await pub.evaluate(() => { const a = document.querySelector('#home-reseau a.lux-com-item'); return a && { href: a.getAttribute('href'), target: a.target, rel: a.rel, heading: document.querySelector('#home-reseau h2').textContent }; });
-  check('Communauté publiée : « Notre communauté », lien Instagram en nouvel onglet', com?.href === 'https://www.instagram.com/fatou.test/' && com.target === '_blank' && com.rel.includes('noopener') && /communauté/i.test(com.heading) && o.includes('reseau'), JSON.stringify(com));
+  await pub.reload(); await waitSite(pub);
+  const g1 = await pub.evaluate(() => [...document.querySelectorAll('#communityTrack .community-tile')].map(a => ({ href: a.getAttribute('href'), target: a.target, rel: a.rel, src: a.querySelector('img').getAttribute('src') })));
+  check('publié : nouvelle photo dans la MÊME galerie, à la suite, nouvel onglet', g1.length === 8 && g1.at(-1).href === 'https://www.instagram.com/fatou.test/' && g1.at(-1).target === '_blank' && g1.at(-1).rel.includes('noopener'), JSON.stringify(g1.map(x => x.href)));
+  check('publié : photo désactivée et photo supprimée retirées, lien modifié, photo remplacée', !g1.some(x => /dudufaitdesvideos|akatsuki/.test(x.href)) && g1[0].href === 'https://www.instagram.com/nouveau.compte/' && !g1[1].src.includes('communaute-03') && g1[1].src.includes('/site/community/'), JSON.stringify(g1.map(x => x.src.slice(-30))));
+  check('galerie : une seule galerie communauté sur la page (aucun doublon)', await pub.locator('#view-home .community-carousel').count() === 1 && await pub.locator('#home-reseau').count() === 0);
+  // carrousel de la galerie : flèche suivante et indicateurs
+  await pub.locator('#home-communaute').scrollIntoViewIfNeeded();
+  const dots = await pub.locator('#home-communaute .lc-dots button').count();
+  await pub.click('#home-communaute .carousel-next'); await pub.waitForTimeout(900);
+  check('galerie : flèche suivante, défilement fluide, indicateurs de position', dots === 8 - 4 + 1 && await pub.evaluate(() => document.querySelector('#home-communaute .lc-viewport').scrollLeft > 50) && await pub.locator('#home-communaute .lc-dots button.on').evaluate(b => [...b.parentNode.children].indexOf(b) === 1), String(dots));
 
   // ---------- Sections : vignettes, aperçu, personnaliser, glisser-déposer, supprimer
   await page.click('.nav a[data-page=sections]'); await page.waitForSelector('.sec-card');
-  check('Sections : chaque section a sa vignette, son nom, son état, sa position et 5 actions', await page.locator('.sec-card .th').count() === 14 && await page.locator('#secOn .sec-card .sec-pos').count() === await page.locator('#secOn .sec-card').count() && await page.locator('.sec-card[data-id=nouveautes] [data-act]').count() >= 5);
-  check('vignettes des nouvelles sections : vraies photos et vraies icônes', await page.locator('.sec-card[data-id=vitrine] .th i[style]').count() >= 1 && await page.locator('.sec-card[data-id=livraison] .th-icons svg').count() === 4);
+  check('Sections : chaque section a sa vignette, son nom, son état, sa position et 5 actions', await page.locator('.sec-card .th').count() === 13 && await page.locator('#secOn .sec-card .sec-pos').count() === await page.locator('#secOn .sec-card').count() && await page.locator('.sec-card[data-id=nouveautes] [data-act]').count() >= 5);
+  check('vignettes des nouvelles sections : vraies photos et vraies icônes', await page.locator('.sec-card[data-id=vitrine] .th i[style]').count() >= 1 && await page.locator('.sec-card[data-id=livraison] .th-icons svg').count() === 4 && await page.locator('.sec-card[data-id=communaute] .th i[style]').count() === 4);
   // glisser-déposer : Promo au-dessus de Collections
   await page.setViewportSize({ width: 1440, height: 2400 }); await page.evaluate(() => scrollTo(0, 0)); await page.waitForTimeout(600);
   const src = await page.locator('#secOn .sec-card[data-id=promo] .sec-top strong').boundingBox();
@@ -167,7 +237,7 @@ try {
   ids = await page.$$eval('#secOn .sec-card', els => els.map(e => e.dataset.id));
   check('persistance : ordre et sections conservés après actualisation', ids.indexOf('promo') < ids.indexOf('collections') && ids.includes('strip'));
   await page.goto(`${BASE}/gestionnaire-v2#/products/selection`); await page.waitForSelector('.mg-card');
-  check('persistance : publication et produit associé conservés', (await page.textContent('.mg-card')).includes('Collier Test Renommé') && (await page.textContent('.mg-card')).includes('Commentaire modifié'));
+  check('persistance : publication et produit associé conservés', (await page.textContent('.mg-card >> nth=0')).includes('Collier Test Renommé') && (await page.textContent('.mg-card >> nth=0')).includes('Commentaire modifié'));
 
   // ---------- téléphone
   const m = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'fr-SN', timezoneId: 'Africa/Dakar' });
@@ -181,6 +251,17 @@ try {
     return { overflow: document.documentElement.scrollWidth - innerWidth, overlap, cols: new Set(items.map(r => Math.round(r.left))).size, card: card.width };
   });
   check('téléphone : pas de débordement, icônes sans chevauchement (2 colonnes), cartes Sélection lisibles', mob.overflow <= 1 && !mob.overlap && mob.cols === 2 && mob.card > 280, JSON.stringify(mob));
+  // glissement tactile (geste réel du doigt) sur le carrousel Sélection
+  await mp.evaluate(() => document.querySelector('#home-vitrine .lc-viewport').scrollIntoView({ block: 'center', behavior: 'instant' })); await mp.waitForTimeout(400);
+  const mb = await mp.locator('#home-vitrine .lc-viewport').boundingBox();
+  const cdp = await m.newCDPSession(mp);
+  { const y = Math.round(Math.max(mb.y, 0) + 160), x0 = Math.round(mb.x + mb.width * .8);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y }] });
+    for (let k = 1; k <= 12; k++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x0 - k * 20, y }] }); await mp.waitForTimeout(16); }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); }
+  await mp.waitForTimeout(1200);
+  const sw = await mp.evaluate(() => { const v = document.querySelector('#home-vitrine .lc-viewport'), c = v.querySelector('.lux-sel-card'); return { x: v.scrollLeft, step: c.nextElementSibling.offsetLeft - c.offsetLeft, on: [...document.querySelectorAll('#home-vitrine .lc-dots button')].findIndex(b => b.classList.contains('on')), vis: v.clientWidth / c.getBoundingClientRect().width }; });
+  check('téléphone : glissement au doigt → publication suivante (accrochage net), 1 publication visible + aperçu de la suivante', Math.abs(sw.x - sw.step) < 3 && sw.on === 1 && sw.vis > 1 && sw.vis < 1.4, JSON.stringify(sw));
   const mm = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'fr-SN', timezoneId: 'Africa/Dakar' });
   await mm.route(...BLOCK);
   const ma = await mm.newPage(); ma.on('pageerror', e => errors.push('mobile admin: ' + e.message));

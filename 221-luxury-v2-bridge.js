@@ -368,7 +368,6 @@
     setText(el.querySelector('.eyebrow'), c.eyebrow);
     if (id !== 'hero') setText(el.querySelector('h2, .display-2'), c.heading);
     if (id !== 'hero') setText(el.querySelector(BLOCK_TEXT[id] || 'p.lede'), c.text);
-    if (id === 'vitrine' || id === 'reseau') { var lp = el.querySelector('p.lede'); if (lp) lp.hidden = !c.text; }
     if (id === 'hero') {
       var hb = el.querySelectorAll('.hero-cta .btn');
       setLink(hb[0], c.button_text, c.button_link); setLink(hb[1], c.button2_text, c.button2_link);
@@ -386,8 +385,8 @@
     }
     if (id === 'pourquoi') return renderArtists(el, c);
     if (id === 'livraison') return renderAssure(el, c);
-    if (id === 'vitrine') return renderSelection(el, c);
-    if (id === 'reseau') return renderCommunity(el, c);
+    if (id === 'vitrine') return renderSelection(el);
+    if (id === 'communaute') return renderCommunity(el);
     return true;
   }
   function renderArtists(el, c) {
@@ -445,54 +444,135 @@
     return out;
   }
   function fdateShort(d) { try { return new Date(d + 'T12:00:00Z').toLocaleDateString(document.documentElement.lang === 'en' ? 'en-GB' : 'fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }); } catch (e) { return d; } }
-  function renderSelection(el, c) {
-    var items = (config && config.site && config.site.selection && config.site.selection.items) || [];
-    var box = el.querySelector('#luxSelList');
-    if (!box) return false;
+  // ------------------------------------------------------------------ carrousel (Sélection, Communauté)
+  // Défilement natif (fluide, tactile, accrochage par diapositive) + flèches, glisser à la souris, clavier, indicateurs.
+  // Le nombre d'éléments visibles vient de --lc-n (ordinateur / tablette / téléphone).
+  function carousel(root, o) {
+    o = o || {};
+    var vp = root.querySelector(o.viewport || '.lc-viewport'), track = root.querySelector(o.track || '.lc-track');
+    if (!vp || !track) return null;
+    if (root.__lc) { root.__lc.update(); return root.__lc; }
+    var prev = root.querySelector(o.prev || '.lc-prev'), next = root.querySelector(o.next || '.lc-next'), dotsBox = o.dots || root.querySelector('.lc-dots');
+    var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var slides = function () { return Array.prototype.filter.call(track.children, function (c) { return c.nodeType === 1; }); };
+    var step = function () { var a = slides(); if (a.length < 2) return a[0] ? a[0].getBoundingClientRect().width : 1; return a[1].offsetLeft - a[0].offsetLeft; };
+    var gap = function () { var a = slides(); return a.length < 2 ? 0 : a[1].offsetLeft - a[0].offsetLeft - a[0].getBoundingClientRect().width; };
+    var visible = function () { return Math.max(1, Math.floor((vp.clientWidth + gap()) / step() + .02)); };
+    var pages = function () { return Math.max(1, slides().length - visible() + 1); };
+    var current = function () { if (vp.scrollLeft >= vp.scrollWidth - vp.clientWidth - 2 && vp.scrollLeft > 0) return pages() - 1; return Math.min(pages() - 1, Math.max(0, Math.round(vp.scrollLeft / step()))); };
+    var go = function (i, smooth) {
+      var n = pages(); i = i < 0 ? n - 1 : i >= n ? 0 : i; // boucle aux extrémités
+      vp.scrollTo({ left: i * step(), behavior: smooth === false || reduce ? 'auto' : 'smooth' });
+    };
+    var paint = function () {
+      var n = pages(), c = current(), fits = vp.scrollWidth <= vp.clientWidth + 2;
+      root.classList.toggle('lc-fits', fits);
+      if (dotsBox) {
+        if (dotsBox.children.length !== (fits ? 0 : n)) {
+          dotsBox.innerHTML = fits ? '' : Array.apply(null, Array(n)).map(function (_, k) { return '<button type="button" role="tab" aria-label="' + (k + 1) + ' / ' + n + '"></button>'; }).join('');
+          Array.prototype.forEach.call(dotsBox.children, function (b, k) { b.onclick = function () { go(k); pause(); }; });
+        }
+        Array.prototype.forEach.call(dotsBox.children, function (b, k) { b.classList.toggle('on', k === c); b.setAttribute('aria-selected', k === c ? 'true' : 'false'); });
+      }
+    };
+    var raf = 0;
+    vp.addEventListener('scroll', function () { cancelAnimationFrame(raf); raf = requestAnimationFrame(paint); }, { passive: true });
+    if (prev) prev.addEventListener('click', function () { go(current() - 1); pause(); });
+    if (next) next.addEventListener('click', function () { go(current() + 1); pause(); });
+    vp.addEventListener('keydown', function (e) { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); go(current() + (e.key === 'ArrowLeft' ? -1 : 1)); pause(); } });
+    // glisser à la souris (le tactile utilise le défilement natif)
+    var drag = null, moved = false;
+    vp.addEventListener('pointerdown', function (e) {
+      if (e.pointerType !== 'mouse' || e.button !== 0) return;
+      drag = { x: e.clientX, left: vp.scrollLeft }; moved = false;
+    });
+    window.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var dx = e.clientX - drag.x;
+      if (!moved && Math.abs(dx) > 6) { moved = true; root.classList.add('lc-dragging'); try { vp.setPointerCapture(e.pointerId); } catch (er) {} }
+      if (moved) { vp.scrollLeft = drag.left - dx; e.preventDefault(); }
+    });
+    var end = function () {
+      if (!drag) return;
+      var was = moved, from = drag.left; drag = null; root.classList.remove('lc-dragging');
+      if (was) { var st = step(), d = vp.scrollLeft - from; var i = Math.round(from / st) + (Math.abs(d) > st * .18 ? (d > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(d) / st)) : 0); go(Math.max(0, Math.min(pages() - 1, i))); pause(); }
+    };
+    window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+    vp.addEventListener('click', function (e) { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+    vp.addEventListener('dragstart', function (e) { e.preventDefault(); });
+    // lecture automatique facultative (galerie), suspendue au survol, au toucher et après une action
+    var timer = null, hold = 0;
+    var tick = function () { if (document.hidden || hold > Date.now() || root.matches(':hover') || root.contains(document.activeElement) || root.classList.contains('lc-fits')) return; var r = root.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) return; go(current() + 1); };
+    var pause = function () { hold = Date.now() + 9000; };
+    if (o.autoplay && !reduce) timer = setInterval(tick, o.autoplay);
+    vp.addEventListener('touchstart', pause, { passive: true });
+    var rt; window.addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(function () { go(current(), false); paint(); }, 120); });
+    root.__lc = { update: function () { paint(); if (current() > pages() - 1) go(pages() - 1, false); }, go: go };
+    paint();
+    return root.__lc;
+  }
+  function renderSelection(el) {
+    var sel = (config && config.site && config.site.selection) || {};
+    var items = sel.items || [];
+    var box = el.querySelector('#luxSelList'), car = el.querySelector('#luxSelCar');
+    if (!box || !car) return false;
+    // titre, petit texte et nombre d'éléments visibles : réglés dans Produits › Sections › Sélection
+    setText(el.querySelector('.eyebrow'), sel.eyebrow); setText(el.querySelector('h2'), sel.heading);
+    var eb = el.querySelector('.eyebrow'); if (eb) eb.hidden = sel.eyebrow === ''; var h2 = el.querySelector('h2'); if (h2) h2.hidden = sel.heading === '';
+    var lp = el.querySelector('p.lede'); if (lp) { setText(lp, sel.text); lp.hidden = !sel.text; }
+    var pv = sel.per_view || {};
+    car.style.setProperty('--lc-d', String(pv.desktop || 3)); car.style.setProperty('--lc-t', String(pv.tablet || 2)); car.style.setProperty('--lc-m', String(pv.mobile || 1));
     var sig = JSON.stringify(items) + '|' + priceText(1000) + '|' + document.documentElement.lang;
     if (box.dataset.luxSig !== sig) {
-      box.innerHTML = items.map(function (x) {
+      box.innerHTML = items.map(function (x, k) {
         var p = x.product;
-        var prod = p ? '<a class="lux-sel-product" href="#/product?id=' + encodeURIComponent(p.slug) + '" aria-label="Voir le produit ' + esc(p.name) + '">' + (safeUrl(p.image) ? '<img src="' + esc(safeUrl(p.image)) + '" alt="" loading="lazy" decoding="async">' : '<span class="ph"></span>') + '<span style="min-width:0"><b>' + esc(p.name) + '</b>' + (p.info ? '<span>' + esc(p.info) + '</span>' : '') + '</span><em>' + esc(priceText(p.price)) + (p.old_price && p.old_price > p.price ? '<s>' + esc(priceText(p.old_price)) + '</s>' : '') + '</em></a>' : '';
-        return '<article class="lux-sel-card" data-item="' + esc(x.id) + '"><figure class="lux-sel-photo"><img src="' + esc(safeUrl(x.photo)) + '" alt="' + esc(x.name || '') + '" loading="lazy" decoding="async"></figure><div class="lux-sel-body">' +
+        var prod = p ? '<a class="lux-sel-product" href="#/product?id=' + encodeURIComponent(p.slug) + '" aria-label="Voir le produit ' + esc(p.name) + '" draggable="false">' + (safeUrl(p.image) ? '<img src="' + esc(safeUrl(p.image)) + '" alt="" loading="lazy" decoding="async" draggable="false">' : '<span class="ph"></span>') + '<span style="min-width:0"><b>' + esc(p.name) + '</b>' + (p.info ? '<span>' + esc(p.info) + '</span>' : '') + '</span><em>' + esc(priceText(p.price)) + (p.old_price && p.old_price > p.price ? '<s>' + esc(priceText(p.old_price)) + '</s>' : '') + '</em></a>' : '';
+        return '<article class="lux-sel-card lc-slide" data-item="' + esc(x.id) + '" aria-label="' + (k + 1) + ' / ' + items.length + '"><figure class="lux-sel-photo"><img src="' + esc(safeUrl(x.photo)) + '" alt="' + esc(x.name || '') + '" loading="' + (k < 4 ? 'eager' : 'lazy') + '" decoding="async" draggable="false"></figure><div class="lux-sel-body">' +
           ((x.name || x.date) ? '<div class="lux-sel-meta"><span class="lux-sel-name">' + esc(x.name || '') + '</span>' + (x.date ? '<span class="lux-sel-date">' + esc(fdateShort(x.date)) + '</span>' : '') + '</div>' : '') +
-          (x.rating ? '<div class="lux-stars" aria-label="' + x.rating + ' sur 5">' + stars(x.rating) + (x.reviews ? '<small>(' + x.reviews + ')</small>' : '') + '</div>' : '') +
+          (x.rating ? '<div class="lux-stars" aria-label="' + x.rating + ' sur 5">' + stars(x.rating) + '<small>' + String(x.rating).replace('.', ',') + '/5' + (x.reviews ? ' · ' + x.reviews + ' avis' : '') + '</small></div>' : '') +
           (x.comment ? '<p class="lux-sel-comment">' + esc(x.comment).replace(/\n/g, '<br>') + '</p>' : '') + prod + '</div></article>';
       }).join('');
-      box.classList.toggle('few', items.length <= 3);
-      box.style.setProperty('--lux-sel-n', String(Math.max(1, items.length)));
       box.dataset.luxSig = sig;
+      if (car.__lc) car.__lc.go(0, false);
     }
+    if (items.length) setTimeout(function () { carousel(car); }, 0);
     return items.length > 0;
   }
-  function renderCommunity(el, c) {
-    var items = (config && config.site && config.site.community && config.site.community.items) || [];
-    var box = el.querySelector('#luxComList');
-    if (!box) return false;
-    var sig = JSON.stringify(items);
-    if (box.dataset.luxSig !== sig) {
-      // Mosaïque sans trou : une grande photo par groupe complet de 5 (en alternance à gauche et à droite), le reste en carrés égaux.
-      var n = items.length, cls = {}, mode = '';
-      if (n < 5) mode = ' few n' + n;
-      else if (n % 4 === 0 && n % 5) mode = '';
-      else if (n % 3 === 0 && n % 5) mode = ' c3';
-      else {
-        var g = Math.floor(n / 5), r = n % 5;
-        if (r === 1) { g--; r = 6; }
-        for (var k = 0; k < g; k++) cls[k * 5] = k % 2 ? ' big right' : ' big';
-        var rest = r === 6 ? 2 : r; // carrés restants sur la dernière ligne : élargis pour la remplir
-        if (rest === 2) { cls[n - 2] = ' w2'; cls[n - 1] = ' w2'; } else if (rest === 3) cls[n - 3] = ' w2';
-      }
-      box.className = 'lux-com-grid' + mode;
-      box.innerHTML = items.map(function (x, i) {
-        var big = cls[i] || '';
-        var url = /^https:\/\/(www\.)?instagram\.com\/[A-Za-z0-9._]{1,30}\/?(\?[^\s<>"']*)?$/.test(x.instagram || '') ? x.instagram : '';
-        var inner = '<img src="' + esc(safeUrl(x.photo)) + '" alt="' + esc(x.name || 'Communauté 221 LUXURY') + '" loading="lazy" decoding="async">' +
-          ((x.name || x.description) ? '<span class="lux-com-cap">' + (x.name ? '<b>' + (url ? ig : '') + esc(x.name) + '</b>' : '') + (x.description ? '<span>' + esc(x.description) + '</span>' : '') + '</span>' : '');
-        return url ? '<a class="lux-com-item' + big + '" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="' + esc((x.name || 'Instagram') + ' — Voir sur Instagram') + '">' + inner + '</a>' : '<div class="lux-com-item' + big + '">' + inner + '</div>';
-      }).join('');
-      box.dataset.luxSig = sig;
+  // Galerie existante « Suivez-nous @221__luxury » : mêmes photos et même présentation, alimentées par
+  // Produits › Sections › Communauté. Sans réponse de l'API, la galerie d'origine reste telle quelle.
+  function renderCommunity(el) {
+    var com = config && config.site && config.site.community;
+    var root = el.querySelector('.community-carousel');
+    if (!com || !root) return true;
+    var items = com.items || [];
+    var track = root.querySelector('.carousel-track');
+    if (!root.__luxOwn) {
+      // reprise du carrousel d'origine : on remplace la piste et les flèches pour détacher l'ancien défilement automatique
+      var nt = document.createElement('div'); nt.className = 'carousel-track lc-track'; nt.id = 'communityTrack';
+      track.replaceWith(nt); track = nt;
+      root.querySelectorAll('.carousel-btn').forEach(function (b) {
+        var c = b.cloneNode(true);
+        if (!c.querySelector('svg')) c.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="' + (c.classList.contains('carousel-prev') ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7') + '"/></svg>';
+        b.replaceWith(c);
+      });
+      root.querySelector('.carousel-viewport').classList.add('lc-viewport');
+      root.classList.add('lux-car', 'lux-com-car');
+      var dots = document.createElement('div'); dots.className = 'lc-dots'; root.after(dots);
+      root.__luxOwn = true;
     }
+    var sig = JSON.stringify(items);
+    if (track.dataset.luxSig !== sig) {
+      var ok = function (u) { return /^https:\/\/(www\.)?instagram\.com\/[A-Za-z0-9._]{1,30}\/?(\?[^\s<>"']*)?$/.test(u || '') ? u : ''; };
+      track.innerHTML = items.map(function (x) {
+        var url = ok(x.instagram);
+        var inner = '<img src="' + esc(safeUrl(x.photo)) + '" alt="' + esc((x.name ? x.name + ' — ' : '') + '221 LUXURY communauté') + '" loading="lazy" decoding="async" draggable="false"><span class="handle">' + esc(x.name || '@221__luxury') + '</span>' + (x.description ? '<span class="lux-com-desc">' + esc(x.description) + '</span>' : '');
+        return url ? '<a class="community-tile lc-slide" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" draggable="false">' + inner + '</a>' : '<div class="community-tile lc-slide">' + inner + '</div>';
+      }).join('');
+      track.dataset.luxSig = sig;
+      if (root.__lc) root.__lc.go(0, false);
+    }
+    var dotsEl = root.nextElementSibling && root.nextElementSibling.classList.contains('lc-dots') ? root.nextElementSibling : null;
+    if (items.length) setTimeout(function () { carousel(root, { prev: '.carousel-prev', next: '.carousel-next', dots: dotsEl, autoplay: 4200 }); }, 0);
     return items.length > 0;
   }
   // Apparence propre à chaque section (polices, tailles, épaisseur, espacements, alignement, couleurs).
@@ -570,7 +650,7 @@
         el = home.querySelector('[data-lux-block="' + b.id + '"]');
         if (!el) return;
         var shown = applyBlockContent(b.id, el, b.content);
-        if (b.id === 'pourquoi' || b.id === 'vitrine' || b.id === 'reseau') el.hidden = false;
+        if (b.id === 'pourquoi' || b.id === 'vitrine') el.hidden = false;
         el.classList.toggle('lux-off', ISOLATE ? (ISOLATE !== b.id || shown === false) : (b.visible === false || shown === false));
         if (ISOLATE === b.id && shown === false) emptyNotice(el, b.id);
       }

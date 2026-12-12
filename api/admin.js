@@ -416,7 +416,7 @@ async function getSiteDoc(name) {
     // Contenu des sections gérées dans Produits › Sections (pour les vignettes et l'état « à compléter »).
     const extra = await db.rest(`mgr_settings?select=key,value&store_id=eq.${s.id}&key=in.(site.selection.draft,site.selection,site.community.draft,site.community)`);
     const ex = Object.fromEntries(extra.map(r => [r.key, r.value]));
-    const count = (n) => { const d = ex[`site.${n}.draft`] || ex[`site.${n}`]; const p = ex[`site.${n}`]; const act = v => (v?.items || []).filter(x => x.active && x.photo); return { draft: act(d).length, published: act(p).length, photos: act(d).slice(0, 3).map(x => x.photo) }; };
+    const count = (n) => { const p = ex[`site.${n}`] || site.EMPTY[n](); const d = ex[`site.${n}.draft`] || p; const act = v => (v?.items || []).filter(x => x.active && x.photo); return { draft: act(d).length, published: act(p).length, photos: act(d).slice(0, 4).map(x => x.photo), heading: d?.heading ?? null }; };
     out.managed = { selection: count('selection'), community: count('community') };
   }
   if (name === 'typography') { out.fonts = site.FONTS; out.zones = site.TYPO_ZONES; }

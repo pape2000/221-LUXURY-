@@ -451,3 +451,16 @@ details.advanced[open] summary{margin-bottom:12px}
 }
 
 .cz-controls input[type=range]{accent-color:var(--primary)}
+
+.row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:720px){.row3{grid-template-columns:1fr}}
+.th-row.sq i{aspect-ratio:1;height:auto}
+.th-row.sq{height:auto}
+.lightbox{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:97;max-width:min(92vw,720px);max-height:92vh;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;overflow:hidden}
+.lightbox img{max-width:100%;max-height:72vh;object-fit:contain;display:block;background:#000}
+.lb-cap{display:flex;gap:12px;align-items:center;padding:12px 14px;flex-wrap:wrap}
+.lb-cap button{margin-left:auto}
+.mg-tile .mg-actions{flex-wrap:wrap;gap:4px}
+.th-icons{grid-template-columns:repeat(4,minmax(0,1fr))}
+.th-icons span{min-width:0}
+.th-icons b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:6.5px;letter-spacing:.08em}

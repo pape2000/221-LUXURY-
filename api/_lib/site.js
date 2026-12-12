@@ -127,10 +127,9 @@ export const NATIVE_BLOCKS = [
   { id: 'promo', name: 'Offre en cours', tone: 'noir', fields: ['eyebrow', 'heading', 'text', 'button_text', 'button_link'] },
   { id: 'selection', name: 'Nos meilleures ventes (tout le catalogue)', tone: 'blanc', fields: ['eyebrow', 'heading', 'text'], defaultVisible: false, note: 'Désactivée par défaut : elle affichait exactement les mêmes produits que « Pièces populaires ».' },
   { id: 'maison', name: 'Notre maison (vidéo)', tone: 'noir', fields: ['eyebrow', 'heading', 'text', 'show_stats'], note: 'Vérifiez les chiffres affichés (clients, note moyenne) : masquez-les s’ils ne sont pas exacts.' },
-  { id: 'vitrine', name: 'Sélection (publications)', tone: 'blanc', fields: ['eyebrow', 'heading', 'text'], isNew: true, manage: '#/products/selection', note: 'Les publications se gèrent dans Produits › Sections › Sélection. Sans publication active, la section n’apparaît pas.' },
-  { id: 'communaute', name: 'Artistes — communauté Instagram', tone: 'blanc', fields: ['eyebrow', 'heading'] },
+  { id: 'vitrine', name: 'Sélection (carrousel de publications)', tone: 'blanc', fields: [], isNew: true, manage: '#/products/selection', note: 'Titre, texte, publications et nombre d’éléments visibles : Produits › Sections › Sélection. Sans publication active, la section n’apparaît pas.' },
+  { id: 'communaute', name: 'Suivez-nous @221__luxury (galerie communauté)', tone: 'blanc', fields: ['eyebrow', 'heading'], manage: '#/products/community', note: 'Les photos de la galerie (déjà présentes et nouvelles) se gèrent dans Produits › Sections › Communauté.' },
   { id: 'pourquoi', name: 'Pourquoi nous choisir ?', tone: 'noir', fields: ['eyebrow', 'heading', 'text', 'artists'], isNew: true, note: 'S’affiche dès qu’au moins un artiste actif est enregistré.' },
-  { id: 'reseau', name: 'Notre communauté (photos Instagram)', tone: 'noir', fields: ['eyebrow', 'heading', 'text'], isNew: true, manage: '#/products/community', note: 'Les photos se gèrent dans Produits › Sections › Communauté. Sans photo active, la section n’apparaît pas.' },
   { id: 'newsletter', name: 'Cercle privé (newsletter)', tone: 'blanc', fields: ['eyebrow', 'heading', 'text'] },
   { id: 'livraison', name: 'Livraison, assistance, satisfaction, confiance', tone: 'clair', fields: ['eyebrow', 'heading', 'items'], isNew: true, note: 'Dernière section du site, juste avant le pied de page : quatre icônes avec titre et description.' }
 ];
@@ -140,8 +139,6 @@ const NATIVE_IDS = new Set(NATIVE_BLOCKS.map(b => b.id));
 // (bandeau d'annonce, panier, pied de page). Tout reste modifiable par la boutique.
 export const DEFAULT_CONTENT = {
   pourquoi: { eyebrow: 'Pourquoi nous choisir ?', heading: 'Ils portent 221 LUXURY', text: 'Des artistes qui partagent notre exigence du détail.', artists: [] },
-  vitrine: { eyebrow: 'Sélection', heading: 'Portés par vous', text: '' },
-  reseau: { eyebrow: 'Suivez-nous', heading: 'Notre communauté', text: '' },
   // Textes fournis par la boutique (mission du 12/12/2026) ; modifiables dans le gestionnaire.
   livraison: {
     eyebrow: '', heading: '',
@@ -250,6 +247,7 @@ export function layoutFonts(layout) {
   return [...new Set(ids)];
 }
 
+const RETIRED = new Set(['reseau']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function validateLayout(v) {
   if (!v || !Array.isArray(v.blocks)) throw new HttpError(400, 'VALIDATION', 'Mise en page invalide.');
@@ -258,6 +256,7 @@ export function validateLayout(v) {
   const blocks = [];
   for (const b of v.blocks) {
     const id = String(b?.id || '');
+    if (RETIRED.has(id)) continue; // ancienne galerie en double (remplacée par la galerie existante « Suivez-nous »)
     const isCustom = id.startsWith('c:') && UUID.test(id.slice(2));
     if (!NATIVE_IDS.has(id) && !isCustom) throw new HttpError(400, 'VALIDATION', `Section inconnue : ${id}`);
     if (seen.has(id)) continue;
@@ -313,10 +312,16 @@ export function validateIdentity(v) {
 
 const itemId = (v, i) => /^[a-z0-9-]{4,40}$/.test(v || '') ? v : `p${Date.now().toString(36)}${i}`;
 // Sélection : grande photo + personne + note réelle facultative + produit du catalogue (lu à jour à chaque affichage).
+export const SELECTION_DEFAULTS = { eyebrow: 'Sélection', heading: 'Portés par vous', text: '', per_view: { desktop: 3, tablet: 2, mobile: 1 } };
+const perView = (v, k, min, max) => { const n = Number(v?.[k]); return Number.isInteger(n) && n >= min && n <= max ? n : SELECTION_DEFAULTS.per_view[k]; };
 export function validateSelection(v) {
   const items = Array.isArray(v?.items) ? v.items : [];
   if (items.length > 40) throw new HttpError(400, 'VALIDATION', '40 publications maximum.');
   return {
+    eyebrow: v && 'eyebrow' in v ? str(v.eyebrow, 80, 'Sélection — sur-titre') : SELECTION_DEFAULTS.eyebrow,
+    heading: v && 'heading' in v ? str(v.heading, 140, 'Sélection — titre') : SELECTION_DEFAULTS.heading,
+    text: v && 'text' in v ? str(v.text, 600, 'Sélection — texte') : SELECTION_DEFAULTS.text,
+    per_view: { desktop: perView(v?.per_view, 'desktop', 1, 4), tablet: perView(v?.per_view, 'tablet', 1, 3), mobile: perView(v?.per_view, 'mobile', 1, 2) },
     items: items.map((x, i) => {
       const n = `Publication ${i + 1}`;
       const rating = x?.rating == null || x.rating === '' ? null : Number(x.rating);
@@ -335,6 +340,11 @@ export function validateSelection(v) {
     })
   };
 }
+// Les 9 photos de la galerie publique « Suivez-nous @221__luxury » (extraites telles quelles du site, assets/communaute/)
+// et leurs liens Instagram d'origine : c'est le contenu de départ de Produits › Sections › Communauté.
+const IG_Q = '?utm_source=ig_web_button_share_sheet&igsh=ZDNlZDc0MzIxNw==';
+export const COMMUNITY_BUILTIN = ['ngaakablinde_official', 'dudufaitdesvideos', 'yerimjamess', 'moodboy.sn', 'zo_flame', 'dip_doundouguissofficiel', 'forever_gentle', 'math_mes_videos', 'akatsuki_sn_officiel']
+  .map((h, i) => ({ id: `galerie-0${i + 1}`, photo: `/assets/communaute/communaute-0${i + 1}.webp`, name: '@' + h, description: '', instagram: `https://www.instagram.com/${h}${IG_Q}`, active: true }));
 export const INSTAGRAM = /^https:\/\/(www\.)?instagram\.com\/[A-Za-z0-9._]{1,30}\/?(\?[^\s<>"']*)?$/;
 export function validateCommunity(v) {
   const items = Array.isArray(v?.items) ? v.items : [];
@@ -353,4 +363,4 @@ export function validateCommunity(v) {
 }
 
 export const VALIDATORS = { layout: validateLayout, typography: validateTypography, identity: validateIdentity, selection: validateSelection, community: validateCommunity };
-export const EMPTY = { layout: defaultLayout, typography: () => ({ global: null, zones: Object.fromEntries(TYPO_ZONES.map(([z]) => [z, null])) }), identity: () => validateIdentity({}), selection: () => ({ items: [] }), community: () => ({ items: [] }) };
+export const EMPTY = { layout: defaultLayout, typography: () => ({ global: null, zones: Object.fromEntries(TYPO_ZONES.map(([z]) => [z, null])) }), identity: () => validateIdentity({}), selection: () => validateSelection({}), community: () => ({ items: structuredClone(COMMUNITY_BUILTIN) }) };

@@ -40,7 +40,7 @@ try {
 
   // ---------- Sections › Page d'accueil
   await page.click('.nav a[data-page=sections]'); await page.waitForSelector('.sec-card');
-  check('Sections : page d’accueil listée (14 sections, dont les nouvelles)', await page.locator('.sec-card').count() === 14 && (await page.textContent('#sb')).includes('Pourquoi nous choisir ?') && (await page.textContent('#sb')).includes('Livraison, assistance'));
+  check('Sections : page d’accueil listée (13 sections, dont les nouvelles)', await page.locator('.sec-card').count() === 13 && (await page.textContent('#sb')).includes('Pourquoi nous choisir ?') && (await page.textContent('#sb')).includes('Livraison, assistance'));
   check('Sections : « Pourquoi nous choisir ? » signalée à compléter', (await page.textContent('.sec-card[data-id=pourquoi]')).includes('Aucun artiste actif'));
   // désactiver les artistes (communauté)
   await page.click('.sec-card[data-id=communaute] [data-act=toggle]'); await page.waitForSelector('text=désactivée (brouillon)');
