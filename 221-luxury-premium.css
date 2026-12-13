@@ -317,3 +317,42 @@ button, .newsletter-form button{ font-family:var(--lux-f-buttons); }
 #home-communaute .lc-dots{ margin-top:1.2rem; }
 @media (hover:none){ .community-tile .handle{ opacity:1 !important; } }
 @media (max-width:640px){ .lux-com-car{ gap:0; } .lux-com-car .carousel-btn{ display:none; } .lux-com-car{ --lc-n:1.4; } }
+
+/* ---------- Fiche produit : options obligatoires ---------- */
+/* option choisie : clairement rouge ; les autres gardent leur apparence */
+.pd-option .swatch.is-active, .pd-option .swatch.is-active:hover{ background:#c8102e; border-color:#c8102e; color:#fff; }
+.pd-option .swatch:not(.is-active):hover{ background:none; }
+.pd-option .color-swatch.is-active{ box-shadow:0 0 0 2px #fff, 0 0 0 4.5px #c8102e; transform:none; }
+.pd-option .swatch.is-out{ opacity:.38; text-decoration:line-through; cursor:not-allowed; background:none; }
+.pd-option .swatch.is-out:hover{ border-color:var(--line-strong); color:var(--text-dim); }
+.pd-option h4 #colorLabel, .pd-option h4 #sizeLabel{ text-transform:none; letter-spacing:.02em; }
+.pd-choice-msg{ min-height:0; margin:.9rem 0 0; font-size:.8rem; letter-spacing:.02em; color:#c8102e; display:none; }
+.pd-choice-msg.is-shown{ display:block; }
+.pd-actions .btn:disabled{ opacity:.42; cursor:not-allowed; pointer-events:auto; }
+
+/* ---------- Compteur de visites : discret, noir et blanc ---------- */
+.lux-counter{ position:fixed; left:clamp(.75rem,2vw,1.5rem); bottom:clamp(.75rem,2vw,1.5rem); z-index:60; display:flex; align-items:center; gap:.55rem;
+  max-width:calc(100vw - 6.5rem); padding:.55rem .55rem .55rem .9rem; background:rgba(11,11,11,.92); color:#fff; border:1px solid rgba(255,255,255,.14);
+  font:400 .7rem/1.2 var(--font-sans, 'Jost', sans-serif); letter-spacing:.04em; box-shadow:0 10px 30px rgba(0,0,0,.18); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+  animation:luxCounterIn .6s cubic-bezier(.2,.7,.2,1) both .8s; }
+.lux-counter[hidden]{ display:none; }
+.lux-counter .lc-dot{ width:6px; height:6px; border-radius:50%; background:#fff; flex:none; }
+.lux-counter.is-real .lc-dot{ animation:luxCounterPulse 2.4s ease-in-out infinite; }
+.lux-counter.is-indicative .lc-dot{ background:transparent; border:1px solid rgba(255,255,255,.7); }
+.lux-counter .lc-label{ text-transform:uppercase; letter-spacing:.2em; font-size:.6rem; color:rgba(255,255,255,.62); white-space:nowrap; }
+.lux-counter .lc-num{ font-family:var(--font-display, 'Cormorant Garamond', serif); font-weight:500; font-size:1.05rem; letter-spacing:.01em; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.lux-counter .lc-num.lc-tick{ animation:luxCounterTick .45s ease; }
+.lux-counter .lc-text{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lux-counter .lc-ind{ font-style:normal; text-transform:uppercase; letter-spacing:.16em; font-size:.52rem; padding:.2rem .4rem; border:1px solid rgba(255,255,255,.4); color:rgba(255,255,255,.8); white-space:nowrap; }
+.lux-counter .lc-close{ flex:none; width:22px; height:22px; display:grid; place-items:center; margin-left:.1rem; border:0; background:transparent; color:rgba(255,255,255,.55); font-size:15px; line-height:1; cursor:pointer; }
+.lux-counter .lc-close:hover{ color:#fff; }
+@keyframes luxCounterIn{ from{ opacity:0; transform:translateY(10px); } to{ opacity:1; transform:none; } }
+@keyframes luxCounterPulse{ 0%,100%{ opacity:1; } 50%{ opacity:.25; } }
+@keyframes luxCounterTick{ from{ opacity:.2; transform:translateY(4px); } to{ opacity:1; transform:none; } }
+@media (max-width:640px){
+  .lux-counter{ left:.6rem; bottom:.7rem; padding:.45rem .4rem .45rem .7rem; gap:.4rem; font-size:.64rem; max-width:calc(100vw - 5.6rem); }
+  .lux-counter .lc-label{ letter-spacing:.12em; font-size:.55rem; }
+  .lux-counter .lc-num{ font-size:.95rem; }
+}
+@media (prefers-reduced-motion:reduce){ .lux-counter, .lux-counter .lc-dot, .lux-counter .lc-num.lc-tick{ animation:none; } }
+.lux-isolate .lux-counter{ animation:none; }

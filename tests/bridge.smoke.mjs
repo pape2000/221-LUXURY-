@@ -43,7 +43,7 @@ try {
   check('étiquette affichée sur la carte produit', await page.locator('.lux2-labels >> text=Exclusivité').count() >= 1);
   check('tarif de livraison appliqué au site', await page.evaluate(() => DELIVERY_MODES.dakar.price) === 2500);
   // Commande complète sur la vraie page.
-  await page.evaluate(id => { writeCart([{ id, qty: 2, color: null, size: null }]); }, String(first.id));
+  await page.evaluate(id => { const p = getProductById(id); writeCart([{ id, qty: 2, color: (p.colors || [])[0] || null, size: (p.sizes || [])[0] || null }]); /* options obligatoires choisies, comme un vrai client */ }, String(first.id));
   await page.waitForTimeout(2000);
   const carts = await (await api.get(`${BASE}/api/admin/carts`)).json();
   check('panier suivi côté serveur (non encore abandonné)', carts.ok);

@@ -17,6 +17,7 @@ export function createFakeSupabase({ migrated = true, ownerId = '11111111-1111-1
     products: [], product_variants: [], product_colors: [], product_images: []
   };
   const calls = [];
+  const objects = new Map();
   const table = n => (db[n] ||= []);
 
   function parseVal(v) {
@@ -78,7 +79,13 @@ export function createFakeSupabase({ migrated = true, ownerId = '11111111-1111-1
     if (u.pathname === '/auth/v1/token') {
       return json({ access_token: 'tok-' + crypto.randomUUID(), refresh_token: 'r', expires_in: 3600, user: { id: ownerId } });
     }
-    if (u.pathname.startsWith('/storage/v1/object/')) return json({ Key: u.pathname });
+    if (u.pathname.startsWith('/storage/v1/object/') && method === 'POST') {
+      // Même règle que Supabase (politique product-images-upload) : 1er dossier = identifiant du compte.
+      const path = decodeURIComponent(u.pathname.replace(/^\/storage\/v1\/object\/product-images\//, ''));
+      if (path.split('/')[0] !== ownerId) return new Response(JSON.stringify({ statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' }), { status: 400, headers: { 'content-type': 'application/json' } });
+      objects.set(path, { type: init.headers?.['Content-Type'] || 'application/octet-stream', body: Buffer.from(init.body) });
+      return json({ Key: 'product-images/' + path });
+    }
     const name = u.pathname.replace('/rest/v1/', '');
     if (!migrated && MISSING_WHEN_NO_MIGRATION(name)) return err(404, 'PGRST205', `Could not find the table 'public.${name}'`);
     const params = [...u.searchParams.entries()].map(([k, v]) => [k, encodeURIComponent(v)]);
@@ -127,5 +134,5 @@ export function createFakeSupabase({ migrated = true, ownerId = '11111111-1111-1
     }
     return err(405, 'X', 'method');
   }
-  return { db, calls, fetch: fetchImpl };
+  return { db, calls, objects, fetch: fetchImpl };
 }

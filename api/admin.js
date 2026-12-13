@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { HttpError, send, sendError, readJson, parseCookies, clientIp, describeAgent, routeOf, requireSameOrigin } from './_lib/http.js';
 import * as auth from './_lib/auth.js';
 import * as db from './_lib/db.js';
+import { normalizeCounter, realCounts } from './_lib/counter.js';
 import { RESOURCES, THEME_KEYS, SETTINGS_SPEC, pick, coerce, slugify, sanitizeCustomHtml, sanitizeCustomCss } from './_lib/schema.js';
 import { ORDER_STATUSES, canTransition, commissionStatusAfter } from './_lib/pricing.js';
 import { createOrder, deliveryModeList } from './shop.js';
@@ -361,13 +362,17 @@ async function createTestOrder(body) {
     if (!p) throw new HttpError(409, 'NO_PRODUCT', 'Aucun produit publié pour créer une commande de test.');
     slug = p.slug;
   }
+  // la commande de test choisit elle-même des options valides (première couleur, première taille disponible)
+  const [pp] = await db.rest(`products?select=product_colors(hex,name,sort_order),product_variants(size,stock,sort_order)&store_id=eq.${s.id}&slug=eq.${encodeURIComponent(slug)}&limit=1`);
+  const col = (pp?.product_colors || []).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0))[0];
+  const siz = (pp?.product_variants || []).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0)).find(v => v.size && (v.stock == null || v.stock > 0));
   const modes = await deliveryModeList(s.id);
   const mode = modes.find(m => m.active);
   const key = `test-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
   const created = await createOrder(s, {
     idempotencyKey: key,
     customer: { name: 'TEST — Commande de vérification', phone: '+221 00 000 00 00', address: 'Adresse de test', city: 'Dakar', note: 'Commande de test créée depuis le gestionnaire (aucun e-mail envoyé).' },
-    deliveryMode: mode.key, lines: [{ id: slug, qty: 1 }]
+    deliveryMode: mode.key, lines: [{ id: slug, qty: 1, color: col ? col.hex || col.name : null, size: siz ? siz.size : null }]
   }, { isTest: true, emailStatus: 'skipped' });
   await logActivity('orders.test', `Commande de test ${created.order_number} créée (aucun e-mail).`, { entity: 'orders', entityId: created.id });
   return created;
@@ -463,7 +468,8 @@ async function uploadSiteMedia(body) {
   if (buf.length > 3_500_000) throw new HttpError(413, 'IMAGE_TOO_LARGE', 'Image trop lourde (3,5 Mo maximum après compression).');
   const kind = ['logo', 'favicon', 'artist', 'section', 'selection', 'community'].includes(body.kind) ? body.kind : 'section';
   const ext = { jpeg: 'jpg', 'x-icon': 'ico', 'vnd.microsoft.icon': 'ico' }[m[2]] || m[2];
-  const path = `${s.id}/site/${kind}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+  // Le stockage n'accepte que les fichiers rangés dans le dossier du compte propriétaire (règle Supabase product-images-upload).
+  const path = `${s.owner_id}/site/${kind}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
   const url = await db.uploadImage(path, buf, m[1]);
   await logActivity('site.media', `Image ajoutée pour le site (${kind}).`, { entity: 'site', entityId: kind });
   return { url };
@@ -514,7 +520,7 @@ async function addImage(productId, body) {
   const buf = Buffer.from(m[3], 'base64');
   if (buf.length > 3_500_000) throw new HttpError(413, 'IMAGE_TOO_LARGE', 'Image trop lourde (3,5 Mo maximum après compression).');
   const ext = m[2] === 'jpeg' ? 'jpg' : m[2];
-  const path = `${s.id}/${p.slug}/${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+  const path = `${s.owner_id}/${p.slug}/${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
   await db.uploadImage(path, buf, m[1]);
   const existing = await db.rest(`product_images?select=id&product_id=eq.${productId}`);
   const [img] = await db.rest('product_images', { method: 'POST', prefer: 'return=representation', body: { product_id: productId, storage_path: path, is_cover: existing.length === 0, sort_order: existing.length } });
@@ -732,12 +738,18 @@ async function putTheme(scope, body) {
 
 async function getSettings() {
   const s = await db.store();
-  const rows = await db.rest(`mgr_settings?select=key,value,updated_at&store_id=eq.${s.id}&key=in.(${Object.keys(SETTINGS_SPEC).join(',')})`);
+  const rows = await db.rest(`mgr_settings?select=key,value,updated_at&store_id=eq.${s.id}&key=in.(${[...Object.keys(SETTINGS_SPEC), 'counter'].join(',')})`);
   const out = Object.fromEntries(rows.map(r => [r.key, r.value]));
   return out;
 }
 
 async function putSettings(key, body) {
+  if (key === 'counter') {
+    const value = normalizeCounter(body, await getSetting('counter', {}));
+    await putSetting('counter', value);
+    await logActivity('settings.update', `Compteur de visites : ${value.enabled ? 'activé' : 'désactivé'} (mode ${value.mode === 'real' ? 'réel' : 'indicatif'}).`, { entity: 'settings', entityId: 'counter' });
+    return { ok: true, value };
+  }
   const spec = SETTINGS_SPEC[key];
   if (!spec) throw new HttpError(404, 'NOT_FOUND', 'Réglage inconnu.');
   const current = await getSetting(key, {});
@@ -1007,6 +1019,7 @@ export default async function handler(req, res) {
     else if (a === 'theme' && !b && m === 'GET') out = await getTheme();
     else if (a === 'theme' && b && m === 'PUT') out = await putTheme(b, body);
     else if (a === 'settings' && !b && m === 'GET') out = await getSettings();
+    else if (a === 'counter' && b === 'real' && m === 'GET') { const s = await db.store(); out = { counts: await realCounts(db.rest, s.id), settings: normalizeCounter({}, await getSetting('counter', {})) }; }
     else if (a === 'settings' && b && m === 'PUT') out = await putSettings(b, body);
     else if (a === 'security' && b === 'sessions' && m === 'GET') out = await listSessions(session);
     else if (a === 'security' && b === 'sessions' && m === 'POST') out = await revokeSessions(session, body);

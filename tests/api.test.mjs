@@ -123,7 +123,7 @@ test('sans base installée : connexion possible, sections signalées « BLOQUÉ 
 
 // ------------------------------------------------------------------ calculs
 const PRODUCTS = [
-  { id: 'p1', slug: 'chaine', name: 'Chaîne', price: 45000, categories: ['chaines'], published: true, product_variants: [{ size: '50 cm', price: 50000 }] },
+  { id: 'p1', slug: 'chaine', name: 'Chaîne', price: 45000, categories: ['chaines'], published: true, product_variants: [{ size: '50 cm', price: 50000 }, { size: '45 cm', price: 45000 }] },
   { id: 'p2', slug: 'bague', name: 'Bague', price: 20000, category: 'bagues', published: true, personalization: { enabled: true, tiers: [{ letters: 3, price: 25000 }] } }
 ];
 test('prix recalculés côté serveur (variante, personnalisation, prix client ignoré)', () => {
@@ -179,7 +179,7 @@ test('statistiques : agrégation réelle, aucune donnée inventée', () => {
 function seedCatalog() {
   const s = fake.db.stores[0].id;
   fake.db.products.push({ id: 'aaaaaaaa-0000-0000-0000-000000000001', store_id: s, slug: 'chaine', name: 'Chaîne', price: 45000, published: true, categories: ['chaines'] });
-  fake.db.product_variants.push({ id: 'v1', product_id: 'aaaaaaaa-0000-0000-0000-000000000001', size: '50 cm', price: 50000 });
+  fake.db.product_variants.push({ id: 'v1', product_id: 'aaaaaaaa-0000-0000-0000-000000000001', size: '50 cm', price: 50000, sort_order: 1 }, { id: 'v0', product_id: 'aaaaaaaa-0000-0000-0000-000000000001', size: '45 cm', price: 45000, sort_order: 0 });
 }
 const ORDER = (extra = {}) => ({ idempotencyKey: 'o12345678abcd', orderNumber: '221-12345678', customer: { name: 'Awa Test', phone: '+221 77 000 00 00', address: 'Rue 1', city: 'Dakar' }, deliveryMode: 'dakar', lines: [{ id: 'chaine', qty: 2, size: '50 cm', unitPrice: 1 }], clientTotal: 3, test: true, ...extra });
 
@@ -358,7 +358,7 @@ test('commande de test : créée isolée, confirmée, statut persistant et histo
   assert.equal(t.status, 200, t.text);
   const o = fake.db.mgr_orders[0];
   assert.equal(o.is_test, true); assert.equal(o.email_status, 'skipped');
-  assert.equal(o.total, 45000 + 2000, 'prix serveur + premier mode actif');
+  assert.equal(o.total, 45000 + 2000, 'prix serveur (taille disponible choisie : 45 cm) + premier mode actif');
   const real = await admin('GET', 'orders', { cookie });
   assert.equal(real.json.data.length, 0, 'masquée de la liste des vraies commandes');
   const only = await admin('GET', 'orders', { cookie, query: { test: 'only' } });
@@ -408,7 +408,7 @@ test('import : pas de doublon, existants ignorés sans accord, mis à jour avec 
   const u = await admin('POST', 'products/import', { cookie, body: { items: [{ name: 'Chaîne', slug: 'chaine', price: 46000 }], updateExisting: true } });
   assert.equal(u.json.data.updated, 1);
   assert.equal(fake.db.products.find(p => p.slug === 'chaine').price, 46000);
-  assert.equal(fake.db.product_variants.filter(v => v.product_id === 'aaaaaaaa-0000-0000-0000-000000000001').length, 1, 'tailles existantes conservées');
+  assert.equal(fake.db.product_variants.filter(v => v.product_id === 'aaaaaaaa-0000-0000-0000-000000000001').length, 2, 'tailles existantes conservées');
 });
 
 test('livraison : modes du site par défaut, ajout/modification/désactivation, synchronisés et utilisés par la commande', async () => {
@@ -534,4 +534,32 @@ test('aperçu des brouillons : réservé à une session valide, jamais mis en ca
   assert.equal(after.json.data.site.preview, false, 'session révoquée : plus d’aperçu');
   const pub = await shop('GET', 'config');
   assert.match(pub.headers['cache-control'], /s-maxage=10/);
+});
+
+// ------------------------------------------------------------------ options obligatoires (dernière mission)
+test('options : une seule couleur ou taille retenue d’office ; plusieurs → choix obligatoire ; taille épuisée refusée', async () => {
+  const { checkOptions } = await import('../api/_lib/pricing.js');
+  const one = { product_colors: [{ name: 'Or', hex: '#d4af37' }], product_variants: [{ size: 'Unique', stock: 3 }] };
+  assert.deepEqual(checkOptions(one, {}), { color: '#d4af37', size: 'Unique', problems: [] });
+  const many = { product_colors: [{ name: 'Or', hex: '#d4af37' }, { name: 'Argent', hex: '#c0c0c0' }, { name: 'Noir', hex: '#000000' }], product_variants: [{ size: 'S', stock: 2 }, { size: 'M', stock: 0 }] };
+  assert.deepEqual(checkOptions(many, {}).problems.map(p => p.option), ['color', 'size']);
+  assert.deepEqual(checkOptions(many, { color: 'Argent', size: 's' }).problems, []);
+  assert.equal(checkOptions(many, { color: '#c0c0c0', size: 'M' }).problems[0].reason, 'SOLD_OUT');
+  assert.equal(checkOptions(many, { color: '#123456', size: 'S' }).problems[0].reason, 'UNKNOWN');
+});
+test('commande refusée (rien enregistré) si une option obligatoire manque ; acceptée une fois choisie', async () => {
+  seedCatalog();
+  const s = fake.db.stores[0].id;
+  fake.db.product_colors.push({ id: 'c1', product_id: 'aaaaaaaa-0000-0000-0000-000000000001', name: 'Or', hex: '#d4af37' }, { id: 'c2', product_id: 'aaaaaaaa-0000-0000-0000-000000000001', name: 'Argent', hex: '#c0c0c0' });
+  const before = (fake.db.mgr_orders || []).length;
+  const r = await shop('POST', 'order', { ip: '10.9.9.9', body: ORDER({ lines: [{ id: 'chaine', qty: 1, size: '50 cm' }] }) });
+  assert.equal(r.status, 400); assert.equal(r.json.code, 'OPTION_REQUIRED'); assert.match(r.json.message, /couleur/);
+  assert.equal((fake.db.mgr_orders || []).length, before, 'aucune commande enregistrée');
+  const r2 = await shop('POST', 'order', { ip: '10.9.9.9', body: ORDER({ idempotencyKey: 'o99999999abcd', lines: [{ id: 'chaine', qty: 1, color: '#c0c0c0' }] }) });
+  assert.equal(r2.status, 400); assert.match(r2.json.message, /taille/);
+  const ok = await shop('POST', 'order', { ip: '10.9.9.9', body: ORDER({ idempotencyKey: 'o88888888abcd', lines: [{ id: 'chaine', qty: 1, color: '#c0c0c0', size: '50 cm' }] }) });
+  assert.equal(ok.status, 200, ok.text);
+  const item = fake.db.mgr_order_items.find(i => i.order_id === fake.db.mgr_orders.at(-1).id);
+  assert.equal(item.variant_label, 'Argent · 50 cm'); assert.equal(item.unit_price, 50000);
+  void s;
 });

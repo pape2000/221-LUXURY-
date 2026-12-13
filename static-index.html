@@ -1031,7 +1031,7 @@ font-family:Impact,Haettenschweiler,"Arial Narrow Bold",sans-serif!important;fon
 #localeFlag{width:23px;height:23px;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;font-size:17px;line-height:1;background:rgba(255,255,255,.08)}
 </style>
 
-<link rel="stylesheet" href="/221-luxury-premium.css?v=3.0.0">
+<link rel="stylesheet" href="/221-luxury-premium.css?v=3.1.0">
 </head>
 <body>
 
@@ -4316,6 +4316,7 @@ function initProductView(params){
   pd.photo = null;
   pd.photoKey = null;
   pd.photoFile = null;
+  pdAutoSelect();
 
   if(!pd.product){
     const detail = document.getElementById('productDetail');
@@ -4435,17 +4436,17 @@ function renderProductDetail(){
 
       ${Array.isArray(product.colors) && product.colors.length > 0 ? `
       <div class="pd-option">
-        <h4>${trSafe('Couleur')} — <span id="colorLabel">${pd.color ? trSafe(pd.color) : trSafe('Couleur (optionnel)')}</span></h4>
-        <div class="swatches" id="colorSwatches">
-          ${product.colors.map(c => `<button class="color-swatch ${c===pd.color?'is-active':''}" style="background:${c.startsWith('#') ? c : (COLOR_SWATCH_MAP[c] || '#ccc')}" onclick="pdSelectColor('${c}', this)" title="${c}" aria-label="${c}"></button>`).join('')}
+        <h4>${trSafe('Couleur')} — <span id="colorLabel">${pd.color ? escapeHtml(trSafe(pdColorName(product, pd.color))) : trSafe('Choisissez une couleur')}</span></h4>
+        <div class="swatches" id="colorSwatches" role="radiogroup" aria-label="${trSafe('Couleur')}">
+          ${product.colors.map(c => `<button type="button" role="radio" aria-checked="${c===pd.color}" class="color-swatch ${c===pd.color?'is-active':''}" style="background:${c.startsWith('#') ? c : (COLOR_SWATCH_MAP[c] || '#ccc')}" onclick="pdSelectColor('${c}', this)" title="${escapeHtml(pdColorName(product, c))}" aria-label="${escapeHtml(pdColorName(product, c))}"></button>`).join('')}
         </div>
       </div>` : ''}
 
       ${Array.isArray(product.sizes) && product.sizes.length > 0 ? `
       <div class="pd-option">
-        <h4>${trSafe('Taille')} — <span id="sizeLabel">${pd.size ? trSafe(pd.size) : trSafe('Taille (optionnel)')}</span></h4>
-        <div class="swatches" id="sizeSwatches">
-          ${product.sizes.map(s => `<button class="swatch ${s===pd.size?'is-active':''}" onclick="pdSelectSize('${s}', this)">${s}</button>`).join('')}
+        <h4>${trSafe('Taille')} — <span id="sizeLabel">${pd.size ? trSafe(pd.size) : trSafe('Choisissez une taille')}</span></h4>
+        <div class="swatches" id="sizeSwatches" role="radiogroup" aria-label="${trSafe('Taille')}">
+          ${product.sizes.map(s => { const ok = pdSizeAvailable(product, s); return `<button type="button" role="radio" aria-checked="${s===pd.size}" class="swatch ${s===pd.size?'is-active':''} ${ok?'':'is-out'}" ${ok?'':'disabled aria-disabled="true"'} title="${ok ? escapeHtml(s) : escapeHtml(s) + ' — ' + trSafe('épuisée')}" onclick="pdSelectSize('${s}', this)">${s}</button>`; }).join('')}
         </div>
       </div>` : ''}
 
@@ -4477,9 +4478,10 @@ function renderProductDetail(){
         <button type="button" onclick="pdChangeQty(1)">${icon('plus')}</button>
       </div>
 
+      <p class="pd-choice-msg" id="pdChoiceMsg" role="status" aria-live="polite"></p>
       <div class="pd-actions">
-        <button class="btn btn-solid" onclick="pdAddToCart()" ${product.stock === 0 ? 'disabled' : ''}>Ajouter au panier</button>
-        <button class="btn btn-ghost" onclick="pdBuyNow()" ${product.stock === 0 ? 'disabled' : ''}>Acheter</button>
+        <button class="btn btn-solid" id="pdAddBtn" onclick="pdAddToCart()" ${product.stock === 0 ? 'disabled' : ''}>Ajouter au panier</button>
+        <button class="btn btn-ghost" id="pdBuyBtn" onclick="pdBuyNow()" ${product.stock === 0 ? 'disabled' : ''}>Acheter</button>
       </div>
 
       <div class="pd-trust">
@@ -4491,6 +4493,7 @@ function renderProductDetail(){
   `;
 
   initPdZoom();
+  pdRefreshChoice();
 }
 
 function initPdZoom(){
@@ -4606,17 +4609,62 @@ function pdMissingPhoto(){
   return pd.product.photoPersonalization.required===true && !pd.photo;
 }
 
+/* Options obligatoires : une seule option → retenue d'office ; plusieurs → le client choisit lui-même.
+   Les tailles épuisées ne sont pas sélectionnables. Le serveur applique la même règle à la commande. */
+function pdColorName(product, c){
+  const d = (product && product.colorData || []).find(x => String(x.hex).toLowerCase() === String(c).toLowerCase());
+  return (d && d.label) || c;
+}
+function pdSizeAvailable(product, s){
+  const v = getSizeVariant(product, s);
+  return !(v && v.stock != null && Number(v.stock) <= 0);
+}
+function pdAutoSelect(){
+  const p = pd.product; if(!p) return;
+  const cols = Array.isArray(p.colors) ? p.colors : [];
+  if(cols.length === 1) pd.color = cols[0];
+  const sizes = Array.isArray(p.sizes) ? p.sizes : [];
+  const avail = sizes.filter(s => pdSizeAvailable(p, s));
+  if(sizes.length === 1 && avail.length === 1) pd.size = avail[0];
+}
+function pdMissingList(){
+  const p = pd.product; if(!p) return [];
+  const out = [];
+  if(Array.isArray(p.colors) && p.colors.length > 1 && !pd.color) out.push('color');
+  const sizes = Array.isArray(p.sizes) ? p.sizes : [];
+  if(sizes.length && !pd.size) out.push(sizes.some(s => pdSizeAvailable(p, s)) ? 'size' : 'soldout');
+  return out;
+}
+function pdRefreshChoice(){
+  const missing = pdMissingList();
+  const tr = v => typeof translateString === 'function' ? translateString(v) : v;
+  const msg = document.getElementById('pdChoiceMsg');
+  const text = missing.includes('soldout') ? 'Toutes les tailles de ce produit sont épuisées.'
+    : missing.length === 2 ? 'Choisissez une couleur et une taille pour ajouter au panier.'
+    : missing[0] === 'color' ? 'Choisissez une couleur pour ajouter au panier.'
+    : missing[0] === 'size' ? 'Choisissez une taille pour ajouter au panier.' : '';
+  if(msg){ msg.textContent = text ? tr(text) : ''; msg.classList.toggle('is-shown', !!text); }
+  const out = pd.product && pd.product.stock === 0;
+  ['pdAddBtn','pdBuyBtn'].forEach(id => { const b = document.getElementById(id); if(!b) return; b.disabled = out || missing.length > 0; b.setAttribute('aria-disabled', b.disabled ? 'true' : 'false'); if(text) b.title = tr(text); else b.removeAttribute('title'); });
+  if(pd.size) pdApplySizePrice();
+}
 function pdSelectColor(c, btn){
   pd.color = c;
-  document.getElementById('colorLabel').textContent = c;
-  btn.parentElement.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('is-active'));
-  btn.classList.add('is-active');
+  document.getElementById('colorLabel').textContent = typeof translateString === 'function' ? translateString(pdColorName(pd.product, c)) : pdColorName(pd.product, c);
+  btn.parentElement.querySelectorAll('.color-swatch').forEach(s => { s.classList.remove('is-active'); s.setAttribute('aria-checked', 'false'); });
+  btn.classList.add('is-active'); btn.setAttribute('aria-checked', 'true');
+  pdRefreshChoice();
 }
 function pdSelectSize(s, btn){
+  if(!pdSizeAvailable(pd.product, s)) return;
   pd.size = s;
   document.getElementById('sizeLabel').textContent = s;
-  btn.parentElement.querySelectorAll('.swatch').forEach(sw => sw.classList.remove('is-active'));
-  btn.classList.add('is-active');
+  btn.parentElement.querySelectorAll('.swatch').forEach(sw => { sw.classList.remove('is-active'); sw.setAttribute('aria-checked', 'false'); });
+  btn.classList.add('is-active'); btn.setAttribute('aria-checked', 'true');
+  pdRefreshChoice();
+}
+function pdApplySizePrice(){
+  const s = pd.size;
 
   const product = pd.product;
   const variant = getSizeVariant(product, s);
@@ -4642,14 +4690,14 @@ function pdChangeQty(delta){
   document.getElementById('qtyDisplay').textContent = pd.qty;
 }
 function pdMissingChoice(){
-  // Toujours facultatif : aucune couleur ou taille ne bloque la commande.
-  // Les options n'existent visuellement que lorsqu'elles sont configurées sur le produit.
-  return null;
+  const m = pdMissingList();
+  return m.length ? (m[0] === 'soldout' ? 'size' : m[0]) : null;
 }
 function pdFlashChoiceRequired(which){
   const boxId = which === 'size' ? 'sizeSwatches' : 'colorSwatches';
   const labelId = which === 'size' ? 'sizeLabel' : 'colorLabel';
   const message = which === 'size' ? 'Veuillez choisir une taille' : 'Veuillez choisir une couleur';
+  pdRefreshChoice();
   const box = document.getElementById(boxId);
   if(box){
     box.classList.add('needs-choice');
@@ -5265,6 +5313,16 @@ async function submitOrder(e){
   const lines = cartLinesWithProducts();
   if(lines.length === 0){
     showOrderError('Votre panier est vide.');
+    return false;
+  }
+  // options obligatoires : un article sans la couleur ou la taille demandée n'est jamais commandé
+  const incomplete = lines.find(l => { const p = l.product || getProductById(l.id); if(!p) return false;
+    const cols = Array.isArray(p.colors) ? p.colors : []; const sizes = Array.isArray(p.sizes) ? p.sizes : [];
+    const sizeOk = !sizes.length || (l.size ? sizes.some(s => String(s).toLowerCase() === String(l.size).toLowerCase() && pdSizeAvailable(p, s)) : sizes.length === 1 && pdSizeAvailable(p, sizes[0]));
+    return (cols.length > 1 && !l.color) || !sizeOk; });
+  if(incomplete){
+    const p = incomplete.product || getProductById(incomplete.id);
+    showOrderError(`Pour « ${p.name} », la couleur ou la taille n’est pas choisie (ou n’est plus disponible). Retirez l’article du panier puis ajoutez-le à nouveau depuis sa fiche.`);
     return false;
   }
 
@@ -6264,7 +6322,7 @@ window.format221LuxuryMoney=money;
 
 const originalText=new WeakMap();
 
-Object.assign(PHRASES.en,{
+Object.assign(PHRASES.en,{'Choisissez une couleur pour ajouter au panier.':'Choose a color to add to cart.','Choisissez une taille pour ajouter au panier.':'Choose a size to add to cart.','Choisissez une couleur et une taille pour ajouter au panier.':'Choose a color and a size to add to cart.','Toutes les tailles de ce produit sont épuisées.':'All sizes of this product are sold out.','épuisée':'sold out',
 'Portés par vous':'Worn by you','Suivez-nous':'Follow us','Notre communauté':'Our community','Livraison partout au Sénégal.':'Delivery throughout Senegal.','Assistance':'Support',
 'Une équipe à votre écoute.':'A team that listens.','Satisfaction':'Satisfaction','Votre satisfaction est notre priorité.':'Your satisfaction is our priority.','Confiance':'Trust',
 'Une expérience d’achat soignée.':'A carefully crafted shopping experience.','Voir le produit':'View product','Voir sur Instagram':'View on Instagram',

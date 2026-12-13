@@ -33,15 +33,52 @@ export function unitPriceFor(product, line) {
   return Number(product.price) || 0;
 }
 
+// Options obligatoires (couleur, taille) : une seule option possible → retenue d'office ;
+// plusieurs → le client doit avoir choisi ; une taille épuisée ou inconnue est refusée.
+const norm = v => String(v ?? '').trim().toLowerCase();
+export function checkOptions(product, line) {
+  const out = { color: line.color || null, size: line.size || null, problems: [] };
+  const colors = Array.isArray(product.product_colors) ? product.product_colors : [];
+  if (colors.length === 1 && !out.color) out.color = colors[0].hex || colors[0].name || null;
+  else if (colors.length > 1) {
+    if (!out.color) out.problems.push({ option: 'color', reason: 'MISSING' });
+    else if (!colors.some(c => norm(c.hex) === norm(out.color) || norm(c.name) === norm(out.color))) out.problems.push({ option: 'color', reason: 'UNKNOWN' });
+  }
+  const seen = new Map();
+  for (const v of Array.isArray(product.product_variants) ? product.product_variants : []) {
+    const k = norm(v.size); if (!k) continue;
+    const prev = seen.get(k);
+    const avail = v.stock == null || Number(v.stock) > 0;
+    seen.set(k, { size: v.size, available: (prev?.available || false) || avail });
+  }
+  const sizes = [...seen.values()];
+  if (sizes.length) {
+    const available = sizes.filter(x => x.available);
+    if (!out.size) {
+      if (sizes.length === 1 && available.length === 1) out.size = available[0].size;
+      else out.problems.push({ option: 'size', reason: available.length ? 'MISSING' : 'SOLD_OUT' });
+    } else {
+      const hit = seen.get(norm(out.size));
+      if (!hit) out.problems.push({ option: 'size', reason: 'UNKNOWN' });
+      else if (!hit.available) out.problems.push({ option: 'size', reason: 'SOLD_OUT' });
+      else out.size = hit.size;
+    }
+  }
+  return out;
+}
+
 export function priceLines(products, lines) {
   const bySlug = new Map(products.map(p => [String(p.slug), p]));
   const priced = [];
   const issues = [];
-  for (const raw of lines) {
+  for (let raw of lines) {
     const qty = Math.min(99, Math.max(1, parseInt(raw.qty) || 0));
     const product = bySlug.get(String(raw.id || raw.slug || ''));
     if (!product) { issues.push({ id: raw.id, reason: 'PRODUCT_NOT_FOUND' }); continue; }
     if (product.published === false) { issues.push({ id: raw.id, reason: 'PRODUCT_UNPUBLISHED' }); continue; }
+    const opt = checkOptions(product, raw);
+    if (opt.problems.length) issues.push({ id: raw.id, name: product.name, reason: 'OPTION_REQUIRED', problems: opt.problems });
+    raw = { ...raw, color: opt.color, size: opt.size };
     const unit = round(unitPriceFor(product, raw));
     if (raw.clientUnitPrice != null && round(raw.clientUnitPrice) !== unit) {
       issues.push({ id: raw.id, reason: 'CLIENT_PRICE_MISMATCH', client: round(raw.clientUnitPrice), server: unit });
@@ -53,6 +90,7 @@ export function priceLines(products, lines) {
       name: product.name,
       categories: [].concat(product.categories || [], product.category ? [product.category] : []).map(String),
       color: raw.color || null,
+      colorName: ((product.product_colors || []).find(c => norm(c.hex) === norm(raw.color) || norm(c.name) === norm(raw.color)) || {}).name || null,
       size: raw.size || null,
       personalization: raw.personalization || null,
       qty,

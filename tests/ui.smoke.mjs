@@ -98,7 +98,7 @@ try {
       await page.waitForSelector('#impPrev table');
       const prev = await page.textContent('#impPrev');
       check('aperçu d’import : nouveau, existant, erreur', /1 nouveau/.test(prev) && /1 déjà existant/.test(prev) && /1 en erreur/.test(prev), prev.slice(0, 120));
-      await page.click('#doImp'); await page.waitForSelector('text=Importation terminée');
+      await page.click('#doImp'); await page.waitForSelector('text=Importation terminée'); await page.waitForSelector('#page >> text=Collier importé (TEST)', { timeout: 10000 }).catch(() => {});
       const txt = await page.textContent('#page');
       check('import sans doublon', txt.includes('Collier importé (TEST)') && (txt.match(/Bracelet UI \(TEST\)/g) || []).length === 1);
       // Livraison : ajout, modification, suppression, synchronisation site

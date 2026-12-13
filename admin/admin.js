@@ -421,7 +421,7 @@
       ${field('Description', `<textarea name="description" rows="3">${esc(p.description || '')}</textarea>`)}
       <div class="row">${field('Catégorie', `<input type="text" name="category" list="catlist" value="${esc(p.category || '')}" placeholder="Ex. Chaînes"><datalist id="catlist">${allCats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>`)}${field('Stock', num('stock', p.stock, 'min="0" step="1" inputmode="numeric"'), 'Laissez vide si non suivi.')}</div>
       <div class="section-title">Photos</div><div class="img-grid" id="imgs"></div>
-      <label class="btn btn-sm" style="margin-top:10px">${icon('plus')} Ajouter des photos<input type="file" accept="image/png,image/jpeg,image/webp" multiple hidden id="upl"></label>
+      <label class="btn btn-sm" style="margin-top:10px">${icon('plus')} Ajouter des photos<input type="file" accept="image/*" multiple hidden id="upl"></label>
       <div class="section-title">Tailles / variantes</div><div id="vrows"></div><button type="button" class="btn btn-sm" id="addV">${icon('plus')} Ajouter une taille</button>
       <div class="section-title">Couleurs</div><div id="crows"></div><button type="button" class="btn btn-sm" id="addC">${icon('plus')} Ajouter une couleur</button>
       ${(labels || []).length ? `<div class="section-title">Étiquettes</div><div class="chips" id="labchips">${labels.map(l => `<span class="chip ${(p.label_ids || []).includes(l.id) ? 'on' : ''}" data-v="${l.id}" role="button" tabindex="0">${labelPv(l)}</span>`).join('')}</div>` : ''}
@@ -597,8 +597,29 @@
       });
     };
   }
-  function compress(file, max = 1600, quality = .85) {
-    return new Promise((res, rej) => { const img = new Image(); img.onload = () => { const s = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement('canvas'); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(img.src); res(c.toDataURL('image/webp', quality)); }; img.onerror = () => rej(new Error('Image illisible.')); img.src = URL.createObjectURL(file); });
+  // Réduction dans le navigateur. Safari ne sait pas produire de WebP : il renvoie alors un PNG très lourd
+  // (au-delà de la limite d'envoi de Vercel). On vérifie donc le format obtenu et on bascule en JPEG,
+  // puis on réduit encore si l'image reste trop lourde.
+  function loadImage(file) {
+    return new Promise((res, rej) => { const img = new Image(); img.onload = () => res(img); img.onerror = () => rej(new Error('Cette image ne peut pas être lue par le navigateur (format HEIC ou fichier abîmé ?). Exportez-la en JPEG ou PNG puis réessayez.')); img.src = URL.createObjectURL(file); });
+  }
+  async function compress(file, max = 1600, quality = .85) {
+    const img = await loadImage(file);
+    try {
+      const LIMIT = 2_600_000; // caractères base64 (~1,9 Mo) : très en dessous des limites serveur
+      let side = max, q = quality, out = '';
+      for (let k = 0; k < 6; k++) {
+        const s = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.naturalWidth * s)); c.height = Math.max(1, Math.round(img.naturalHeight * s));
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+        out = c.toDataURL('image/webp', q);
+        if (!out.startsWith('data:image/webp')) out = c.toDataURL('image/jpeg', q);
+        if (out.length <= LIMIT) return out;
+        side = Math.round(side * .8); q = Math.max(.6, q - .07);
+      }
+      if (out.length > LIMIT) throw new Error('Image trop lourde, même après réduction.');
+      return out;
+    } finally { URL.revokeObjectURL(img.src); }
   }
 
   // ---------------------------------------------------------------- generic list page
@@ -977,7 +998,8 @@
     });
   }
   async function uploadSiteImage(file, kind, max = 1800) {
-    if (!/^image\/(png|jpeg|webp|avif)$/.test(file.type)) throw new Error('Image PNG, JPEG, WebP ou AVIF attendue.');
+    if (file.type && !file.type.startsWith('image/')) throw new Error('Choisissez un fichier image (photo).');
+    if (file.size > 40_000_000) throw new Error('Fichier trop volumineux (40 Mo maximum).');
     const dataUrl = kind === 'favicon' ? await squarePng(file, 192) : await compress(file, max, .88);
     return (await api('site/media', { method: 'POST', body: { dataUrl, kind } })).url;
   }
@@ -988,11 +1010,19 @@
   function imagePicker(label, url, kind, onChange, { help, dark = false, square = false } = {}) {
     const wrap = document.createElement('div'); wrap.className = 'field img-pick';
     const draw = () => {
-      wrap.innerHTML = `<label>${esc(label)}</label><div class="img-pick-row"><div class="img-pick-pv ${dark ? 'dark' : ''} ${square ? 'square' : ''}">${url ? `<img src="${esc(url)}" alt="">` : `<span class="muted small">Aucune image</span>`}</div><div class="img-pick-actions"><label class="btn btn-sm">${icon('upload')} ${url ? 'Changer' : 'Ajouter'}<input type="file" accept="image/png,image/jpeg,image/webp,image/avif" hidden></label>${url ? `<button type="button" class="btn btn-sm" data-clear>${icon('trash')} Retirer</button>` : ''}</div></div>${help ? `<div class="help">${esc(help)}</div>` : ''}`;
+      wrap.innerHTML = `<label>${esc(label)}</label><div class="img-pick-row"><div class="img-pick-pv ${dark ? 'dark' : ''} ${square ? 'square' : ''}">${url ? `<img src="${esc(url)}" alt="">` : `<span class="muted small">Aucune image</span>`}</div><div class="img-pick-actions"><label class="btn btn-sm">${icon('upload')} ${url ? 'Changer' : 'Ajouter'}<input type="file" accept="image/*" hidden></label>${url ? `<button type="button" class="btn btn-sm" data-clear>${icon('trash')} Retirer</button>` : ''}</div></div>${help ? `<div class="help">${esc(help)}</div>` : ''}`;
       wrap.querySelector('input[type=file]').onchange = async e => {
         const f = e.target.files[0]; if (!f) return;
         const btn = e.target.closest('label'); btn.classList.add('loading');
-        try { url = await uploadSiteImage(f, kind); onChange(url); draw(); toast('Image envoyée.'); } catch (er) { fail(er); btn.classList.remove('loading'); }
+        // aperçu immédiat de la photo choisie, pendant l'envoi
+        const pv = wrap.querySelector('.img-pick-pv'), local = URL.createObjectURL(f);
+        pv.innerHTML = `<img src="${local}" alt=""><span class="img-pick-state">Envoi…</span>`; pv.classList.add('sending');
+        try {
+          url = await uploadSiteImage(f, kind);
+          await new Promise(r => { const t = new Image(); t.onload = t.onerror = r; t.src = url; }); // l'adresse enregistrée est bien lisible
+          onChange(url); draw(); toast('Photo enregistrée dans le stockage.');
+        } catch (er) { fail(er); draw(); }
+        finally { URL.revokeObjectURL(local); }
       };
       wrap.querySelector('[data-clear]')?.addEventListener('click', () => { url = ''; onChange(''); draw(); });
     };
@@ -1353,7 +1383,7 @@
             <div class="mg-photo">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : '<span class="muted small">Sans photo</span>'}</div>
             <div class="mg-body"><div class="mg-line"><strong>${esc(x.name || 'Sans nom')}</strong>${x.date ? `<span class="muted small">${esc(x.date.split('-').reverse().join('/'))}</span>` : ''}</div>${x.rating || x.reviews ? `<div>${starsHtml(x.rating)}${x.reviews ? `<span class="muted small"> (${x.reviews} évaluation${x.reviews > 1 ? 's' : ''})</span>` : ''}</div>` : ''}<p>${esc((x.comment || '').slice(0, 140))}</p>${productChip(byId(x.product_id))}${x.product_id && !byId(x.product_id) ? '<p class="small" style="color:var(--warn)">Le produit associé n’existe plus ou est masqué : la fiche n’est pas affichée.</p>' : ''}
             <div class="mg-actions">${x.active && x.photo ? badge('ok', 'Active') : badge('kind', 'Désactivée')}<span style="flex:1"></span><button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button class="btn btn-sm" data-ed>${icon('edit')} Modifier</button><button class="btn btn-sm" data-tg>${icon(x.active ? 'eyeoff' : 'eye')} ${x.active ? 'Désactiver' : 'Activer'}</button><button class="icon-btn" data-rm aria-label="Supprimer">${icon('trash')}</button></div></div></div>`
-          : `<div class="mg-tile ${x.active ? '' : 'off'}" data-i="${i}" draggable="true"><div class="mg-photo">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : '<span class="muted small">Sans photo</span>'}</div><div class="mg-tile-body"><strong>${esc(x.name || 'Sans nom')}</strong>${x.instagram ? `<a class="small" href="${esc(x.instagram)}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>` : '<span class="small muted">Sans lien Instagram</span>'}<div class="mg-actions">${x.active && x.photo ? badge('ok', 'Active') : badge('kind', 'Désactivée')}<span style="flex:1"></span><button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button class="icon-btn" data-view aria-label="Voir en grand" title="Voir en grand">${icon('eye')}</button><label class="icon-btn" title="Remplacer la photo" aria-label="Remplacer la photo">${icon('upload')}<input type="file" data-rep accept="image/png,image/jpeg,image/webp,image/avif" hidden></label><button class="icon-btn" data-ed aria-label="Modifier" title="Modifier (nom, lien Instagram…)">${icon('edit')}</button><button class="icon-btn" data-tg aria-label="${x.active ? 'Désactiver' : 'Activer'}" title="${x.active ? 'Désactiver' : 'Activer'}">${icon(x.active ? 'eyeoff' : 'eye')}</button><button class="icon-btn" data-rm aria-label="Supprimer">${icon('trash')}</button></div></div></div>`).join('') || `<div class="card">${empty(isSel ? 'Aucune publication' : 'Aucune photo', isSel ? 'Ajoutez une première publication : tant qu’aucune n’est active, la section reste invisible sur le site.' : 'Ajoutez une première photo : tant qu’aucune n’est active, la section reste invisible sur le site.', 'products')}</div>`}</div>`;
+          : `<div class="mg-tile ${x.active ? '' : 'off'}" data-i="${i}" draggable="true"><div class="mg-photo">${x.photo ? `<img src="${esc(x.photo)}" alt="">` : '<span class="muted small">Sans photo</span>'}</div><div class="mg-tile-body"><strong>${esc(x.name || 'Sans nom')}</strong>${x.instagram ? `<a class="small" href="${esc(x.instagram)}" target="_blank" rel="noopener noreferrer">Instagram ↗</a>` : '<span class="small muted">Sans lien Instagram</span>'}<div class="mg-actions">${x.active && x.photo ? badge('ok', 'Active') : badge('kind', 'Désactivée')}<span style="flex:1"></span><button class="icon-btn" data-mv="-1" ${i === 0 ? 'disabled' : ''} aria-label="Monter">${icon('up')}</button><button class="icon-btn" data-mv="1" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Descendre">${icon('down')}</button><button class="icon-btn" data-view aria-label="Voir en grand" title="Voir en grand">${icon('eye')}</button><label class="icon-btn" title="Remplacer la photo" aria-label="Remplacer la photo">${icon('upload')}<input type="file" data-rep accept="image/*" hidden></label><button class="icon-btn" data-ed aria-label="Modifier" title="Modifier (nom, lien Instagram…)">${icon('edit')}</button><button class="icon-btn" data-tg aria-label="${x.active ? 'Désactiver' : 'Activer'}" title="${x.active ? 'Désactiver' : 'Activer'}">${icon(x.active ? 'eyeoff' : 'eye')}</button><button class="icon-btn" data-rm aria-label="Supprimer">${icon('trash')}</button></div></div></div>`).join('') || `<div class="card">${empty(isSel ? 'Aucune publication' : 'Aucune photo', isSel ? 'Ajoutez une première publication : tant qu’aucune n’est active, la section reste invisible sur le site.' : 'Ajoutez une première photo : tant qu’aucune n’est active, la section reste invisible sur le site.', 'products')}</div>`}</div>`;
       draftBar($('#dbar', el), doc, kind, load, '#/');
       const pv = $('[data-db=preview]', el); if (pv) pv.setAttribute('href', sitePreviewUrl('#/', blockId));
       $('#mgNew', el).onclick = () => edit(null);
@@ -1655,7 +1685,7 @@
   };
 
   // ---------------------------------------------------------------- J. Paramètres
-  const SETTINGS_TABS = [['security', 'Sécurité et sessions'], ['notifications', 'Notifications'], ['store', 'Informations de la boutique'], ['orders', 'Gestion des commandes'], ['stock', 'Réglages des stocks'], ['seo', 'Référencement SEO'], ['integrations', 'Intégrations'], ['general', 'Préférences générales']];
+  const SETTINGS_TABS = [['security', 'Sécurité et sessions'], ['notifications', 'Notifications'], ['store', 'Informations de la boutique'], ['orders', 'Gestion des commandes'], ['stock', 'Réglages des stocks'], ['seo', 'Référencement SEO'], ['integrations', 'Intégrations'], ['general', 'Préférences générales'], ['counter', 'Compteur de visites']];
   VIEWS.settings = async (el, sub) => {
     const tab = SETTINGS_TABS.some(t => t[0] === sub) ? sub : 'security';
     header('Paramètres', SETTINGS_TABS.find(t => t[0] === tab)[1]);
@@ -1702,8 +1732,57 @@
       await supabaseCard(box);
       box.insertAdjacentHTML('beforeend', `<div class="card"><h2>Autres services</h2><dl class="dl"><dt>Envoi des e-mails</dt><dd>EmailJS (site public)</dd><dt>Hébergement</dt><dd>Vercel</dd><dt>Stockage des images</dt><dd>Supabase Storage — product-images</dd></dl></div>`);
     },
-    general: box => settingsForm(box, 'general', 'Préférences générales', v => field('Éléments par page dans les listes', num('items_per_page', v.items_per_page || 50, 'min="10" max="200"')))
+    general: box => settingsForm(box, 'general', 'Préférences générales', v => field('Éléments par page dans les listes', num('items_per_page', v.items_per_page || 50, 'min="10" max="200"'))),
+    counter: counterSettings
   };
+  // ---- Paramètres › Compteur de visites : bannière discrète du site public
+  async function counterSettings(box) {
+    const { counts, settings: v } = await api('counter/real');
+    const PER = { today: 'aujourd’hui', '7d': 'sur 7 jours', '30d': 'sur 30 jours', total: 'depuis le début' };
+    const MET = { visitors: 'Visiteurs', visits: 'Visites' };
+    const opt = (o, cur) => Object.entries(o).map(([k, l]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(l)}</option>`).join('');
+    box.innerHTML = `<div class="card"><div class="card-head"><h2>Compteur de visites</h2><div class="right" id="cntState">${v.enabled ? badge('ok', 'Affiché sur le site') : badge('off', 'Désactivé')}</div></div>
+      <p class="muted small" style="margin:0 0 14px">Petite bannière discrète en bas à gauche du site public. Le visiteur peut la masquer pour sa visite.</p>
+      <form id="cntf" autocomplete="off">
+        ${sw('enabled', v.enabled, 'Afficher la bannière sur le site public')}
+        <div class="section-title">Origine du chiffre</div>
+        <div class="cnt-modes">
+          <label class="cnt-mode"><input type="radio" name="mode" value="real" ${v.mode === 'real' ? 'checked' : ''}><span><b>Compteur réel</b><small>Calculé à partir des visites réellement enregistrées sur la boutique. Mis à jour automatiquement.</small></span></label>
+          <label class="cnt-mode"><input type="radio" name="mode" value="indicative" ${v.mode === 'indicative' ? 'checked' : ''}><span><b>Mode indicatif</b><small>Valeur qui varie entre vos limites. Toujours accompagnée de la mention « Indicatif » sur le site : elle n’est jamais présentée comme une mesure réelle.</small></span></label>
+        </div>
+        <div id="cntReal"><div class="row">${field('Chiffre affiché', `<select name="metric">${opt(MET, v.metric)}</select>`, 'Visiteurs : personnes distinctes chaque jour. Visites : nombre de passages.')}${field('Période', `<select name="period">${opt({ today: 'Aujourd’hui', '7d': '7 derniers jours', '30d': '30 derniers jours', total: 'Depuis le début' }, v.period)}</select>`)}</div>
+          <p class="small" id="cntNow"></p></div>
+        <div id="cntInd"><div class="row3">${field('Valeur minimale', `<input type="number" name="min" min="0" max="10000000" step="1" value="${v.min}" required>`)}${field('Valeur maximale', `<input type="number" name="max" min="0" max="10000000" step="1" value="${v.max}" required>`)}${field('Fréquence de variation', `<input type="number" name="frequency" min="3" max="3600" step="1" value="${v.frequency}" required>`, 'En secondes.')}</div>
+          <p class="help" id="cntRange"></p></div>
+        <div class="section-title">Textes</div>
+        <div class="row">${field('Nom affiché (à côté du chiffre)', `<input type="text" name="label" maxlength="40" value="${esc(v.label)}" placeholder="Ex. Aujourd’hui">`)}${field('Texte accompagnant le chiffre *', `<input type="text" name="text" maxlength="80" value="${esc(v.text)}" required>`)}</div>
+        <p class="form-err" id="cntErr" hidden></p>
+        <div style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn" id="cntPv">${icon('eye')} Prévisualiser sur le site</button><button class="btn btn-primary" id="cntSave">Enregistrer les réglages</button></div>
+      </form>
+      <div id="cntPvBox" style="margin-top:16px"></div></div>`;
+    const f = $('#cntf', box);
+    let lp = null;
+    const read = () => { const o = formData(f); return { enabled: o.enabled, mode: f.querySelector('[name=mode]:checked').value, metric: o.metric, period: o.period, min: Number(o.min), max: Number(o.max), frequency: Number(o.frequency), label: o.label.trim(), text: o.text.trim() }; };
+    const asSite = c => c.mode === 'indicative' ? { mode: 'indicative', label: c.label, text: c.text, min: c.min, max: c.max, frequency: c.frequency } : { mode: 'real', label: c.label, text: c.text, value: counts[c.period][c.metric] };
+    const problem = c => !Number.isInteger(c.min) || !Number.isInteger(c.max) ? 'Valeurs minimale et maximale : nombres entiers.' : c.min > c.max ? 'La valeur minimale doit être inférieure ou égale à la valeur maximale.' : c.frequency < 3 ? 'Fréquence : 3 secondes minimum.' : !c.text ? 'Le texte accompagnant le chiffre est obligatoire.' : '';
+    const sync = () => {
+      const c = read();
+      $('#cntReal', box).hidden = c.mode !== 'real'; $('#cntInd', box).hidden = c.mode !== 'indicative';
+      $('#cntNow', box).innerHTML = `Valeur mesurée actuellement : <b>${counts[c.period][c.metric].toLocaleString('fr-FR')}</b> ${esc(MET[c.metric].toLowerCase())} ${PER[c.period]}.`;
+      $('#cntRange', box).textContent = c.min <= c.max ? `La valeur affichée variera entre ${c.min.toLocaleString('fr-FR')} et ${c.max.toLocaleString('fr-FR')}, sans jamais sortir de cet intervalle, et changera au plus toutes les ${c.frequency} s.` : '';
+      const pb = problem(c); const err = $('#cntErr', box); err.hidden = !pb; err.textContent = pb;
+      if (lp && !pb) lp.send({ counter: asSite(c) });
+    };
+    f.addEventListener('input', sync); f.addEventListener('change', sync); sync();
+    $('#cntPv', box).onclick = () => { if (!lp) lp = livePreview($('#cntPvBox', box), 'livraison', { height: 340 }); sync(); const c = read(); if (!problem(c)) lp.send({ counter: asSite(c) }); $('#cntPvBox', box).scrollIntoView({ behavior: 'smooth', block: 'nearest' }); };
+    f.onsubmit = async e => {
+      e.preventDefault(); const c = read(); const pb = problem(c); if (pb) return toast(pb, true);
+      await busy($('#cntSave', box), async () => {
+        try { const r = await api('settings/counter', { method: 'PUT', body: c }); $('#cntState', box).innerHTML = r.value.enabled ? badge('ok', 'Affiché sur le site') : badge('off', 'Désactivé'); toast(r.value.enabled ? 'Réglages enregistrés : le compteur est affiché sur le site.' : 'Réglages enregistrés : le compteur est désactivé.'); }
+        catch (er) { fail(er); }
+      });
+    };
+  }
   async function securityDetails(box) {
       const [sessions, attempts, events, all] = await Promise.all([api('security/sessions'), api('security/attempts'), api('activity?security=1&limit=60'), api('settings')]);
       const active = sessions.filter(s => s.active);

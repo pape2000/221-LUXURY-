@@ -464,3 +464,16 @@ details.advanced[open] summary{margin-bottom:12px}
 .th-icons{grid-template-columns:repeat(4,minmax(0,1fr))}
 .th-icons span{min-width:0}
 .th-icons b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:6.5px;letter-spacing:.08em}
+
+.img-pick-pv{position:relative}
+.img-pick-pv.sending img{opacity:.55}
+.img-pick-state{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,.72);color:#fff;font-size:12px;padding:4px 10px;border-radius:20px;white-space:nowrap}
+
+.cnt-modes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.cnt-mode{display:flex;gap:10px;align-items:flex-start;padding:12px;border:1px solid var(--border-strong);border-radius:10px;cursor:pointer}
+.cnt-mode:has(input:checked){border-color:var(--primary);background:rgba(201,169,110,.08)}
+.cnt-mode input{margin-top:3px;accent-color:var(--primary)}
+.cnt-mode b{display:block;font-weight:500;margin-bottom:3px}
+.cnt-mode small{color:var(--text-muted);font-size:12px;line-height:1.45}
+.form-err{color:var(--danger);font-size:13px;margin:6px 0 0}
+@media (max-width:720px){.cnt-modes{grid-template-columns:1fr}}

@@ -37,7 +37,7 @@ async function scenario(name, imgPath, { mobile = false, emailFails = false } = 
   await page.goto(`${BASE}/site#/shop`, { waitUntil: 'domcontentloaded', timeout: 120000 });
   await page.waitForFunction(() => typeof PRODUCTS !== 'undefined' && PRODUCTS.length && document.documentElement.dataset.lux221V2 === 'ready', null, { timeout: 60000 });
   // Situation réelle : la photo du produit est sur un autre domaine.
-  const prod = await page.evaluate(src => { PRODUCTS[0].img = src; PRODUCTS[0].images = [src]; return { id: String(PRODUCTS[0].id), name: PRODUCTS[0].name, price: PRODUCTS[0].price }; }, `http://127.0.0.1:${IMG_PORT}${imgPath}`);
+  const prod = await page.evaluate(src => { PRODUCTS[0].img = src; PRODUCTS[0].images = [src]; PRODUCTS[0].colors = []; PRODUCTS[0].sizes = []; PRODUCTS[0].sizeVariants = []; /* produit sans option obligatoire : ce test porte sur l'envoi */ return { id: String(PRODUCTS[0].id), name: PRODUCTS[0].name, price: PRODUCTS[0].price }; }, `http://127.0.0.1:${IMG_PORT}${imgPath}`);
   await api.post(`${BASE}/api/admin/products`, { data: { name: prod.name, slug: prod.id, price: prod.price, published: true } });
   await page.evaluate(id => { writeCart([{ id, qty: 1, color: null, size: null }]); location.hash = '#/cart'; }, prod.id);
   await page.waitForSelector('#checkoutToggle, #checkoutForm', { state: 'attached' });

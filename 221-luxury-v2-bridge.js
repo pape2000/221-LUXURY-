@@ -304,6 +304,8 @@
       var save = function () { return post('order', payload, 9000).catch(function () { return { ok: false, network: true }; }); };
       return save().then(function (r) { return r && r.ok ? r : (r && r.network ? save() : r); }).then(function (saved) {
         window.__LUX221_LAST_ORDER__ = saved;
+        // option obligatoire manquante : la commande n'est pas enregistrée, l'e-mail n'est pas envoyé
+        if (saved && saved.ok === false && saved.code === 'OPTION_REQUIRED') return Promise.reject({ status: 400, text: saved.message });
         return originalSend.apply(null, args).then(function (res) {
           if (saved && saved.ok) post('order-email', { idempotencyKey: key, status: 'sent' }, 4000).catch(function () {});
           return res;
@@ -689,6 +691,7 @@
     if (d.icons) config.site.icons = Object.assign({}, config.site.icons, d.icons);
     if (d.selection) config.site.selection = d.selection;
     if (d.community) config.site.community = d.community;
+    if ('counter' in d) mountCounter(d.counter, true);
     var n = document.getElementById('luxEmptyNotice'); if (n) n.remove();
     applySite();
   });
@@ -777,6 +780,43 @@
     try { applyIdentity(config.site.identity); } catch (e) {}
   }
 
+  // ------------------------------------------------------------------ compteur de visites (Paramètres › Compteur de visites)
+  // Mode réel : chiffre mesuré (visites enregistrées), actualisé chaque minute. Mode indicatif : valeur qui varie entre
+  // les bornes choisies, toujours accompagnée de la mention « Indicatif » (jamais présentée comme une mesure).
+  var counterTimer = null, counterPoll = null;
+  function counterVisibility(el) { el.hidden = /^#\/(cart|checkout)/.test(location.hash) && innerWidth < 760; }
+  function mountCounter(c, force) {
+    var el = document.getElementById('lux221Counter');
+    clearInterval(counterTimer); clearInterval(counterPoll);
+    if (!c) { if (el) el.remove(); return; }
+    if (!force) { try { if (sessionStorage.getItem('221luxury_counter_closed') === '1') return; } catch (e) {} }
+    if (!el) { el = document.createElement('aside'); el.id = 'lux221Counter'; document.body.appendChild(el); window.addEventListener('hashchange', function () { var x = document.getElementById('lux221Counter'); if (x) counterVisibility(x); }); }
+    var ind = c.mode === 'indicative';
+    el.className = 'lux-counter ' + (ind ? 'is-indicative' : 'is-real');
+    el.setAttribute('aria-label', ind ? 'Compteur indicatif (valeur non mesurée)' : 'Compteur de visites');
+    el.title = ind ? 'Valeur indicative, non mesurée' : 'Chiffre calculé à partir des visites enregistrées sur la boutique';
+    el.innerHTML = '<span class="lc-dot" aria-hidden="true"></span>' + (c.label ? '<span class="lc-label">' + esc(c.label) + '</span>' : '') +
+      '<strong class="lc-num">–</strong><span class="lc-text">' + esc(c.text || '') + '</span>' + (ind ? '<em class="lc-ind">Indicatif</em>' : '') +
+      '<button type="button" class="lc-close" aria-label="Masquer le compteur">×</button>';
+    var num = el.querySelector('.lc-num');
+    var set = function (v) { var t = Math.max(0, Math.round(Number(v) || 0)).toLocaleString('fr-FR'); if (num.textContent === t) return; num.classList.remove('lc-tick'); void num.offsetWidth; num.textContent = t; num.classList.add('lc-tick'); };
+    if (ind) {
+      var lo = Math.min(c.min, c.max), hi = Math.max(c.min, c.max), f = Math.max(3, Number(c.frequency) || 20) * 1000;
+      // même valeur pour tous les visiteurs à un instant donné, toujours dans [min ; max]
+      var calc = function () { var b = Math.floor(Date.now() / f) | 0; var h = Math.imul(b ^ (b >>> 16), 0x45d9f3b); h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); h = (h ^ (h >>> 16)) >>> 0; return lo + (h % (hi - lo + 1)); };
+      set(calc()); counterTimer = setInterval(function () { set(calc()); }, Math.min(f, 3000));
+    } else {
+      set(c.value);
+      if (!force) counterPoll = setInterval(function () {
+        if (document.hidden) return;
+        fetch(API + 'counter', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (r) { if (r && r.ok && r.data && r.data.mode === 'real') set(r.data.value); }).catch(function () {});
+      }, 60000);
+    }
+    el.querySelector('.lc-close').onclick = function () { try { sessionStorage.setItem('221luxury_counter_closed', '1'); } catch (e) {} clearInterval(counterTimer); clearInterval(counterPoll); el.remove(); };
+    counterVisibility(el);
+  }
+  window.__lux221CounterValue = function () { var n = document.querySelector('#lux221Counter .lc-num'); return n ? n.textContent : null; };
+
   // ------------------------------------------------------------------ démarrage
   function boot() {
     addConsent();
@@ -791,6 +831,7 @@
       mountSections();
       decorateCards();
       previewBar(config.site && config.site.preview);
+      try { mountCounter(config.counter); } catch (e) {}
       document.documentElement.dataset.lux221V2 = config.pending ? 'pending' : 'ready';
       var pending = false;
       new MutationObserver(function () {

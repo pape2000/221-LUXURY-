@@ -48,6 +48,8 @@ const server = http.createServer(async (req, res) => {
   if (req.headers.cookie) req.headers.cookie = req.headers.cookie.replace('mgr221_session', '__Host-mgr221_session');
   const m = /^\/api\/(admin|shop)\/(.*)$/.exec(u.pathname);
   if (m) { req.url = `/api/${m[1]}?route=${encodeURIComponent(m[2])}&${u.searchParams}`; return (m[1] === 'admin' ? admin : shop)(req, res); }
+  // photos envoyées dans le faux stockage (servies pour l'affichage dans les tests)
+  if (u.pathname.startsWith('/__storage/')) { const o = fake.objects.get(decodeURIComponent(u.pathname.slice(11))); if (!o) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'content-type': o.type }); return res.end(o.body); }
   if (u.pathname === '/site' || u.pathname === '/') {
     // Reproduit api/public.js : page publique + scripts injectés (dont le pont v2).
     const html = fs.readFileSync(path.join(ROOT, 'static-index.html'), 'utf8');

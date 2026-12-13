@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import { HttpError, send, sendError, readJson, clientIp, routeOf, requireSameOrigin, parseCookies } from './_lib/http.js';
 import * as db from './_lib/db.js';
 import * as auth from './_lib/auth.js';
+import { publicCounter } from './_lib/counter.js';
 import { resolveTypography, defaultLayout, ICONS, layoutFonts, googleCssUrl, fontStack, EMPTY, SELECTION_DEFAULTS } from './_lib/site.js';
 import { priceLines, evaluatePromo, computeCommission, orderTotals, round } from './_lib/pricing.js';
 import { resolveModes, activeModeMap } from './_lib/delivery.js';
@@ -54,7 +55,7 @@ async function loadProducts(storeId, lines) {
   const slugs = [...new Set(lines.map(l => l.id))].filter(Boolean);
   if (!slugs.length) return [];
   const list = slugs.map(s => `"${s.replace(/"/g, '')}"`).join(',');
-  return db.rest(`products?select=id,slug,name,price,old_price,stock,category,categories,published,personalization,product_variants(size,price,stock),product_images(storage_path,is_cover,sort_order)&store_id=eq.${storeId}&slug=in.(${q(list)})`);
+  return db.rest(`products?select=id,slug,name,price,old_price,stock,category,categories,published,personalization,product_variants(size,price,stock),product_colors(name,hex),product_images(storage_path,is_cover,sort_order)&store_id=eq.${storeId}&slug=in.(${q(list)})`);
 }
 
 async function findPromo(storeId, code) {
@@ -131,6 +132,7 @@ async function config(preview = false) {
   const modeList = await deliveryModeList(s.id);
   const out = { theme: null, sections: [], labels: {}, categories: [], delivery: activeModeMap(modeList), deliveryModes: modeList.filter(m => m.active).map(({ key, label, description, price, zones }) => ({ key, label, description, price, zones: zones || [] })), seo: null };
   out.site = await siteDocs(s.id, preview);
+  try { out.counter = await publicCounter(db.rest, s.id, await settings(s.id, 'counter', null)); } catch { out.counter = null; } // jamais bloquant
   try {
     const [theme, sections, labels, links, cats, seo] = await Promise.all([
       db.rest(`mgr_theme?select=tokens&store_id=eq.${s.id}&scope=eq.public&limit=1`),
@@ -221,6 +223,13 @@ export async function createOrder(s, body, { isTest = false, emailStatus } = {})
   const products = await loadProducts(s.id, lines);
   const priced = priceLines(products, lines);
   if (!priced.priced.length) throw new HttpError(400, 'NO_VALID_ITEM', 'Aucun article valide dans la commande.');
+  // Aucune commande enregistrée avec une option obligatoire manquante ou épuisée.
+  const optIssues = priced.issues.filter(i => i.reason === 'OPTION_REQUIRED');
+  if (optIssues.length) {
+    const what = { color: 'la couleur', size: 'la taille' };
+    const msg = optIssues.map(i => i.problems.map(p => p.reason === 'SOLD_OUT' ? `${what[p.option]} choisie de « ${i.name} » n’est plus disponible` : p.reason === 'UNKNOWN' ? `${what[p.option]} de « ${i.name} » n’existe plus` : `choisissez ${what[p.option]} de « ${i.name} »`).join(', ')).join(' ; ');
+    throw new HttpError(400, 'OPTION_REQUIRED', `Commande non enregistrée : ${msg}. Retirez l’article du panier puis ajoutez-le à nouveau depuis sa fiche.`, { issues: optIssues });
+  }
 
   const customerKey = sha(normPhone(customer.phone));
   let promoRow = null, discount = 0, promoNote = null;
@@ -256,7 +265,7 @@ export async function createOrder(s, body, { isTest = false, emailStatus } = {})
       const img = (l.product.product_images || []).sort((a, b) => (b.is_cover - a.is_cover) || a.sort_order - b.sort_order)[0];
       return {
         order_id: created.id, store_id: s.id, product_id: l.productId, product_slug: l.slug, product_name: l.name,
-        image_url: img ? db.publicUrl(img.storage_path) : null, variant_label: [l.color, l.size, l.personalization && `Perso : ${l.personalization}`].filter(Boolean).join(' · ') || null,
+        image_url: img ? db.publicUrl(img.storage_path) : null, variant_label: [l.colorName || l.color, l.size, l.personalization && `Perso : ${l.personalization}`].filter(Boolean).join(' · ') || null,
         color: l.color, size: l.size, personalization: l.personalization, quantity: l.qty, unit_price: l.unit, line_total: l.total
       };
     })
@@ -317,6 +326,12 @@ export default async function handler(req, res) {
   try {
     const { parts } = routeOf(req);
     const [a] = parts;
+    // compteur de visites : rafraîchissement léger (mis en cache 30 s par Vercel)
+    if (a === 'counter' && req.method === 'GET') {
+      const s = await db.store();
+      const c = await publicCounter(db.rest, s.id, await settings(s.id, 'counter', null));
+      return send(res, 200, { ok: true, data: c }, { 'Cache-Control': 'public, max-age=0, s-maxage=30, stale-while-revalidate=60' });
+    }
     if (a === 'config' && req.method === 'GET') {
       const wantsPreview = new URL(req.url, 'http://x').searchParams.get('preview') === '1';
       if (wantsPreview) {
